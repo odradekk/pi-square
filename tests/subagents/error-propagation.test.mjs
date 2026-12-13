@@ -67,6 +67,7 @@ test("background envelope exposes silent child tool failures as a structured err
   const tools = new Map();
   const pi = {
     registerTool(definition) { tools.set(definition.name, definition); },
+    on() {},
     registerMessageRenderer() {},
     registerCommand() {},
     sendMessage(message, options) { sent.push({ message, options }); },

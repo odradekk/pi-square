@@ -23,6 +23,7 @@ function tool() {
   const tools = new Map();
   registerSubagentTool({
     registerTool(definition) { tools.set(definition.name, definition); },
+    on() {},
     registerMessageRenderer() {},
     registerCommand() {},
     getThinkingLevel() { return "off"; },

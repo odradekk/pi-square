@@ -41,6 +41,7 @@ function createPiRecorder() {
     tools,
     api: {
       registerTool(definition) { tools.set(definition.name, definition); },
+      on() {},
       registerMessageRenderer() {},
       registerCommand() {},
       getThinkingLevel() { return "off"; },
