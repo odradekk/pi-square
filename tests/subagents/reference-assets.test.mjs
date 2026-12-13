@@ -33,12 +33,10 @@ const assetsDir = join(packageRoot, "subagents");
 
 {
   const dir = mkdtempSync(join(tmpdir(), "pi-square-subagent-ref-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
   const previousCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
   const agent = join(dir, "agent");
   const project = join(dir, "project");
   try {
-    process.env.PI_AGENT_DIR = agent;
     process.env.PI_CODING_AGENT_DIR = agent;
     mkdirSync(agent, { recursive: true });
     mkdirSync(project, { recursive: true });
@@ -60,8 +58,6 @@ const assetsDir = join(packageRoot, "subagents");
     assert.equal(registry.definitions[0].layers[0]?.filePath, join(assetsDir, "example_profile.yaml"));
     assert.deepEqual(registry.errors, []);
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
     if (previousCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousCodingAgentDir;
     rmSync(dir, { recursive: true, force: true });
@@ -139,12 +135,10 @@ function extractBlocks(markdown, info) {
   };
 
   const dir = mkdtempSync(join(tmpdir(), "pi-square-subagent-ref-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
   const previousCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
   const agent = join(dir, "agent");
   const project = join(dir, "project");
   try {
-    process.env.PI_AGENT_DIR = agent;
     process.env.PI_CODING_AGENT_DIR = agent;
     mkdirSync(join(agent, "subagents"), { recursive: true });
     mkdirSync(join(project, ".pi", "subagents"), { recursive: true });
@@ -210,8 +204,6 @@ function extractBlocks(markdown, info) {
     // The packaged reference stays hidden beside every embedded example.
     assert.equal(registry.definitions.find((definition) => definition.name === "example_profile")?.visible, false);
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
     if (previousCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousCodingAgentDir;
     rmSync(dir, { recursive: true, force: true });

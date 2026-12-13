@@ -19,7 +19,7 @@ const { attachDeliveryController, createBackgroundState } = await loadBackground
 const { createSubagentDeliveryCore } = await loadDeliveryModule();
 
 const agentRoot = join(tmpdir(), `pi-square-subagent-tool-${process.pid}-${Date.now()}`);
-process.env.PI_AGENT_DIR = agentRoot;
+process.env.PI_CODING_AGENT_DIR = agentRoot;
 mkdirSync(agentRoot, { recursive: true });
 
 function createRuntimeState() {

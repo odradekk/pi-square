@@ -456,7 +456,7 @@ function transcriptRoot() {
 }
 
 function writeSessionFile(root, lines, overrides = {}) {
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   const artifactsDir = ensureArtifactsDir(ID);
   const sessionFile = join(artifactsDir, "session.jsonl");
   const header = { type: "session", version: 3, id: SESSION_ID, timestamp: new Date(0).toISOString(), cwd: "/tmp/project" };
@@ -1320,7 +1320,7 @@ test("Enter opens only an explicit candidate in a centered capturing overlay", (
 
 test("controller routes transcript tools through the active display runtime and releases motion on UI rejection", async () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   const observedAt = Date.parse("2025-01-01T00:00:05.000Z");
   const clock = new FakeClock();
   const runtime = new DisplayRuntime(structuredClone(DEFAULT_CONFIG), {
@@ -1370,8 +1370,8 @@ test("controller routes transcript tools through the active display runtime and 
     assert.equal(clock.callbacks.size, 0, "teardown releases roster and overlay motion subscriptions");
   } finally {
     runtime.dispose();
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1447,7 +1447,7 @@ test("the owned-input-surface guard keeps pi-square modals in control", async ()
 
 test("opening and viewing a child changes nothing in the background store", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     writeSessionFile(root, [messageEntry("e1", { role: "user", content: "question", timestamp: 1 })]);
     const { input, calls, state, addJob, controller } = controllerHarness();
@@ -1498,15 +1498,15 @@ test("opening and viewing a child changes nothing in the background store", () =
     assert.equal(storeAfter, storeBefore, "viewing never mutates lifecycle, timing, or result state");
     controller.stop();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("an empty failed child exposes a fixed reason without provider diagnostics", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     writeSessionFile(root, []);
     const { input, calls, addJob, controller } = controllerHarness();
@@ -1530,8 +1530,8 @@ test("an empty failed child exposes a fixed reason without provider diagnostics"
     }
     controller.stop();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });

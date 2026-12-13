@@ -7,9 +7,7 @@ import jiti from "jiti";
 import { createPromptSnapshot, run, test } from "./lib/test-helpers.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..", "..");
-const mockSdkPath = join(tmpdir(), `pi-square-inspect-sdk-${process.pid}.mjs`);
-writeFileSync(mockSdkPath, `export function getAgentDir() { return ${JSON.stringify(resolve(packageRoot, "..", ".."))}; }`, "utf8");
-const load = jiti(import.meta.url, { moduleCache: false, alias: { "@earendil-works/pi-coding-agent": mockSdkPath } });
+const load = jiti(import.meta.url, { moduleCache: false });
 const { inspectRun } = await load(join(packageRoot, "src", "subagents", "inspect.ts"));
 const { tryAcquireRunLease } = await load(join(packageRoot, "src", "subagents", "lease.ts"));
 
@@ -53,7 +51,7 @@ function writeRun(agentRoot, overrides = {}) {
 
 test("inactive terminal V4 records are resumable without an effective lease", () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     for (const phase of ["completed", "failed", "aborted"]) {
       writeRun(agentRoot, { phase });
@@ -72,7 +70,7 @@ test("inactive terminal V4 records are resumable without an effective lease", ()
 
 test("active runs are reported as SUBAGENT_ACTIVE and not resumable", () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     writeRun(agentRoot, { phase: "running" });
     const lease = tryAcquireRunLease(ID);
@@ -90,7 +88,7 @@ test("active runs are reported as SUBAGENT_ACTIVE and not resumable", () => {
 
 test("inactive running metadata becomes stale without blocking resume", () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     const { artifactsDir } = writeRun(agentRoot, { phase: "running" });
     const now = 1_700_010_000_000;
@@ -106,7 +104,7 @@ test("inactive running metadata becomes stale without blocking resume", () => {
 
 test("invalid history returns the structured session-history error", () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     const { details } = writeRun(agentRoot);
     writeFileSync(details.sessionFile, "{ broken\n", "utf8");

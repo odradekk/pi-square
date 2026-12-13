@@ -26,7 +26,7 @@ const { createSubagentBlockingCallRegistry, registerWaitSubagentTool } = await l
 ));
 
 const agentRoot = join(tmpdir(), `pi-square-subagent-abort-${process.pid}-${Date.now()}`);
-process.env.PI_AGENT_DIR = agentRoot;
+process.env.PI_CODING_AGENT_DIR = agentRoot;
 mkdirSync(agentRoot, { recursive: true });
 
 const PARENT_SESSION = "parent-session";

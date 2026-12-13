@@ -76,7 +76,7 @@ export async function createAgentSession(input) {
   return { session: createSession(input, systemPrompt) };
 }
 export function createExtensionRuntime() { return {}; }
-export function getAgentDir() { return ${JSON.stringify(resolve(packageRoot, "..", ".."))}; }
+export function getAgentDir() { return process.env.PI_CODING_AGENT_DIR; }
 export class DefaultResourceLoader {
   constructor(options = {}) { this.options = options; }
   async reload() {}
@@ -146,7 +146,7 @@ function hashPromptValue(value) {
 
 test("done subagents resume with the same public and native session IDs", async () => {
   const cwd = root();
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -189,7 +189,7 @@ test("done subagents resume with the same public and native session IDs", async 
 test("fresh and resumed sessions resolve edit to the same anchored mutation surface", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000088";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -228,7 +228,7 @@ test("fresh and resumed sessions resolve edit to the same anchored mutation surf
 test("resume restores original model, tools, effort, and system prompt", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000082";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -267,7 +267,7 @@ test("resume restores original model, tools, effort, and system prompt", async (
 test("resume migrates the former dual-shell declaration to a portable shell intent", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000083";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -302,7 +302,7 @@ test("resume migrates the former dual-shell declaration to a portable shell inte
 test("fresh runs compile exactly one working-directory suffix and freeze it out of the snapshot", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000084";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -340,7 +340,7 @@ test("fresh runs compile exactly one working-directory suffix and freeze it out 
 test("resume strips the historical date-plus-cwd suffix from persisted snapshots", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000085";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -375,7 +375,7 @@ test("resume strips the historical date-plus-cwd suffix from persisted snapshots
 test("early resume failures persist the frozen SYSTEM with its matching hash", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000087";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];
@@ -415,7 +415,7 @@ test("early resume failures persist the frozen SYSTEM with its matching hash", a
 test("resume collapses duplicated working-directory suffixes persisted by earlier versions", async () => {
   const cwd = root();
   const id = "subagent_00000000-0000-4000-8000-000000000086";
-  process.env.PI_AGENT_DIR = cwd;
+  process.env.PI_CODING_AGENT_DIR = cwd;
   state.createCalls = [];
   state.effectiveSystems = [];
   state.openedPaths = [];

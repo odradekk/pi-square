@@ -119,7 +119,7 @@ function queuedJob(observed) {
 }
 
 test("queue insertion stores the unified public id and emits", () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   assert.equal(observed.changes(), 1);
@@ -130,7 +130,7 @@ test("queue insertion stores the unified public id and emits", () => {
 });
 
 test("cancelBackgroundJobs accepts the public id", () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   observed.reset();
@@ -143,7 +143,7 @@ test("cancelBackgroundJobs accepts the public id", () => {
 });
 
 test("running cancellation remains resumable and exposes a real cancelling transition", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   setRunSubagentTaskMock(async (input) => {
@@ -163,7 +163,7 @@ test("running cancellation remains resumable and exposes a real cancelling trans
 });
 
 test("pre-aborted jobs never invoke the child", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   observed.reset();
@@ -180,7 +180,7 @@ test("pre-aborted jobs never invoke the child", async () => {
 });
 
 test("queued, detail-update, and final transitions preserve one id", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   observed.reset();
@@ -202,7 +202,7 @@ test("queued, detail-update, and final transitions preserve one id", async () =>
 });
 
 test("manager resumes use the cancellable background lifecycle and frozen snapshot", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const persisted = details("completed", { finalText: "first", promptSnapshot: createPromptSnapshot() });
   const job = createQueuedResumeJob({
@@ -227,7 +227,7 @@ test("manager resumes use the cancellable background lifecycle and frozen snapsh
 });
 
 test("a retained public ID keeps its background-owned roster creation key on resume", () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const original = queuedJob(observed);
   original.status = "completed";
@@ -242,7 +242,7 @@ test("a retained public ID keeps its background-owned roster creation key on res
 });
 
 test("thrown background failures become structured run failures", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const job = queuedJob(observed);
   observed.reset();
@@ -257,7 +257,7 @@ test("thrown background failures become structured run failures", async () => {
 });
 
 test("undelivered results survive job compaction and stay pending", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   // A parent that never becomes idle keeps every completion pending, which is
   // the state that job compaction must not destroy.
@@ -297,7 +297,7 @@ const busyWait = (ms) => {
 };
 
 test("live view: feed events flow in order and a broken subscriber changes nothing", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const pi = wireDelivery(observed);
   const job = createQueuedJob({
@@ -343,7 +343,7 @@ test("live view: feed events flow in order and a broken subscriber changes nothi
 });
 
 test("a replaced parent feed fences late events from its still-running child", async () => {
-  process.env.PI_AGENT_DIR = "/tmp/subagents-test-agent";
+  process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();
   const pi = wireDelivery(observed);
   const job = createQueuedJob({

@@ -20,7 +20,7 @@ function makeTempRoot() {
 
 test("a second acquisition returns active without waiting or throwing", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     ensureArtifactsDir(ID);
     const first = tryAcquireRunLease(ID);
@@ -45,7 +45,7 @@ test("a dead owner lease is reclaimed across processes", async () => {
   const childScript = join(tmpdir(), `pi-square-lease-child-${process.pid}-${Date.now()}.mjs`);
   writeFileSync(childScript, `
 import jiti from ${JSON.stringify(jitiPath)};
-process.env.PI_AGENT_DIR = ${JSON.stringify(root)};
+process.env.PI_CODING_AGENT_DIR = ${JSON.stringify(root)};
 const load = jiti(import.meta.url, { moduleCache: false });
 const { ensureArtifactsDir } = await load(${JSON.stringify(resolve(packageRoot, "src", "subagents", "artifacts.ts"))});
 const { tryAcquireRunLease } = await load(${JSON.stringify(resolve(packageRoot, "src", "subagents", "lease.ts"))});
@@ -61,7 +61,7 @@ setInterval(() => {}, 1000);
   child.stdout.on("data", (chunk) => { output += String(chunk); });
   try {
     await waitFor(() => output.includes("ready"), "child lease acquisition", 3000);
-    process.env.PI_AGENT_DIR = root;
+    process.env.PI_CODING_AGENT_DIR = root;
     ensureArtifactsDir(ID);
     assert.equal(tryAcquireRunLease(ID).acquired, false);
 

@@ -82,7 +82,7 @@ function messageEntry(id, message, timestamp = "2025-01-01T00:00:00Z") {
 
 /** Writes one child's native artifacts so the pager reads real session files. */
 function writeChildArtifacts(testRoot, id, lines) {
-  process.env.PI_AGENT_DIR = testRoot;
+  process.env.PI_CODING_AGENT_DIR = testRoot;
   const artifactsDir = ensureArtifactsDir(id);
   const sessionFile = join(artifactsDir, "session.jsonl");
   initializeSessionFile({ id, artifactsDir, sessionFile, header: sessionHeader() });
@@ -163,8 +163,8 @@ function navigationHarness({
   display,
 } = {}) {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
   const state = createBackgroundState();
   const live = manualFeed();
   state.viewFeed = live.feed;
@@ -266,8 +266,8 @@ function navigationHarness({
 
 function cleanup(harness) {
   harness.controller.stop();
-  if (harness.previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-  else process.env.PI_AGENT_DIR = harness.previousAgentDir;
+  if (harness.previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = harness.previousAgentDir;
   rmSync(harness.root, { recursive: true, force: true });
 }
 

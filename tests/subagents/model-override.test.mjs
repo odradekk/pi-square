@@ -44,7 +44,7 @@ function createSession(input) {
   };
 }
 export function createExtensionRuntime() { return {}; }
-export function getAgentDir() { return ${JSON.stringify(resolve(packageRoot, "..", ".."))}; }
+export function getAgentDir() { return process.env.PI_CODING_AGENT_DIR; }
 export class DefaultResourceLoader {
   constructor(options = {}) { this.options = options; }
   async reload() {}
@@ -71,7 +71,7 @@ export const SettingsManager = { inMemory(value) { return value; } };
 
 const load = jiti(import.meta.url, { moduleCache: false, alias: { "@earendil-works/pi-coding-agent": mockSdkPath } });
 const { runSubagentTask } = await load(join(packageRoot, "src", "subagents", "session.ts"));
-process.env.PI_AGENT_DIR = root;
+process.env.PI_CODING_AGENT_DIR = root;
 mkdirSync(root, { recursive: true });
 
 const knownModels = new Map([

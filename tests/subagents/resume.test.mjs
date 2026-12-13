@@ -11,7 +11,7 @@ const mockSdkPath = join(tmpdir(), `pi-square-resume-validation-sdk-${process.pi
 writeFileSync(mockSdkPath, `
 export async function createAgentSession() { throw new Error("createAgentSession must not run in validation tests"); }
 export function createExtensionRuntime() { return {}; }
-export function getAgentDir() { return ${JSON.stringify(resolve(packageRoot, "..", ".."))}; }
+export function getAgentDir() { return process.env.PI_CODING_AGENT_DIR; }
 export class DefaultResourceLoader { async reload() {} getExtensions() { return { extensions: [], errors: [], runtime: {} }; } getSkills() { return { skills: [] }; } getPrompts() { return { prompts: [], diagnostics: [] }; } getThemes() { return { themes: [], diagnostics: [] }; } getAgentsFiles() { return { agentsFiles: [] }; } getSystemPrompt() { return ""; } getAppendSystemPrompt() { return []; } extendResources() {} }
 export const SessionManager = { open() { throw new Error("SessionManager.open must not run in validation tests"); } };
 export const SettingsManager = { inMemory(value) { return value; } };
@@ -70,7 +70,7 @@ function ctx(agentRoot) {
 }
 
 async function captureFailure(agentRoot, id = ID) {
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     await resumeSubagentTask({ ctx: ctx(agentRoot), id, task: "continue" });
   } catch (error) {
@@ -101,7 +101,7 @@ test("missing artifacts return SESSION_HISTORY_UNAVAILABLE", async () => {
 
 test("corrupt run.json fails before SessionManager.open", async () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     const dir = join(agentRoot, "state", "subagents", ID);
     mkdirSync(dir, { recursive: true });
@@ -116,7 +116,7 @@ test("corrupt run.json fails before SessionManager.open", async () => {
 test("missing and malformed JSONL fail before SessionManager.open", async () => {
   for (const variant of ["missing", "malformed"]) {
     const agentRoot = root();
-    process.env.PI_AGENT_DIR = agentRoot;
+    process.env.PI_CODING_AGENT_DIR = agentRoot;
     try {
       const details = writeValidRun(agentRoot);
       if (variant === "missing") rmSync(details.sessionFile, { force: true });
@@ -131,7 +131,7 @@ test("missing and malformed JSONL fail before SessionManager.open", async () => 
 
 test("an active ID throws SUBAGENT_ACTIVE without changing persisted history", async () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   let lease;
   try {
     const details = writeValidRun(agentRoot, { phase: "running" });

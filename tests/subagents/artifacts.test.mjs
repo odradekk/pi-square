@@ -3,12 +3,15 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { getAgentDir as getSdkAgentDir } from "@earendil-works/pi-coding-agent";
 import jiti from "jiti";
 import { createPromptSnapshot, run, test } from "./lib/test-helpers.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..", "..");
 const load = jiti(import.meta.url, { moduleCache: false });
+const { subagentsStateRoot } = await load(join(packageRoot, "src", "subagents", "agent-paths.ts"));
 const artifacts = await load(join(packageRoot, "src", "subagents", "artifacts.ts"));
+const { isRunLeaseActive, tryAcquireRunLease } = await load(join(packageRoot, "src", "subagents", "lease.ts"));
 const {
   artifactsDirFor,
   createSubagentId,
@@ -64,7 +67,7 @@ function details(root, overrides = {}) {
 }
 
 function createValidArtifacts(root, overrides = {}) {
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   const dir = ensureArtifactsDir(ID);
   const value = details(root, overrides);
   initializeSessionFile({
@@ -85,13 +88,13 @@ test("new public IDs use the UUID namespace and old IDs are invalid", () => {
 
 test("artifactsDirFor returns <agentDir>/state/subagents/<id>", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   assert.equal(artifactsDirFor(ID), resolve(root, "state", "subagents", ID));
 });
 
 test("writeRunState and readRunState round trip version 4 details", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     const dir = ensureArtifactsDir(ID);
     const original = details(root, { finalText: "hello" });
@@ -105,7 +108,7 @@ test("writeRunState and readRunState round trip version 4 details", () => {
 
 test("old run-state versions are rejected", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     const dir = ensureArtifactsDir(ID);
     writeFileSync(join(dir, "run.json"), JSON.stringify({ ...details(root), version: 1 }), "utf8");
@@ -134,7 +137,7 @@ test("parent-session index lists only owned V4 runs and supports confirmed delet
 
 test("initializeSessionFile creates a native header and rejects a conflicting one", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     const dir = ensureArtifactsDir(ID);
     const file = join(dir, "session.jsonl");
@@ -198,7 +201,7 @@ test("filesystem retry accounting reports actual additional attempts", () => {
 
 test("resolveChildSessionFile rejects a symlinked session file, even inside the artifacts directory", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     // A regular file resolves normally.
     const { dir } = createValidArtifacts(root);
@@ -225,7 +228,7 @@ test("resolveChildSessionFile rejects a symlinked session file, even inside the 
 
 test("resolveChildSessionFile rejects non-regular session paths", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     const { dir } = createValidArtifacts(root);
     const sessionFile = join(dir, "session.jsonl");
@@ -317,7 +320,7 @@ test("resume validation maps a session-file identity refusal to SESSION_HISTORY_
 
 test("listRunDirs ignores old-ID directories and sorts valid directories by mtime", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   const newerId = "subagent_00000000-0000-4000-8000-000000000002";
   try {
     const older = ensureArtifactsDir(ID);
@@ -329,6 +332,73 @@ test("listRunDirs ignores old-ID directories and sorts valid directories by mtim
     assert.deepEqual(listRunDirs(), [newer, older]);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function withAgentEnv({ coding, legacy }, fn) {
+  const previousCoding = process.env.PI_CODING_AGENT_DIR;
+  const previousLegacy = process.env.PI_AGENT_DIR;
+  if (coding === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = coding;
+  if (legacy === undefined) delete process.env.PI_AGENT_DIR;
+  else process.env.PI_AGENT_DIR = legacy;
+  try {
+    return fn();
+  } finally {
+    if (previousCoding === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousCoding;
+    if (previousLegacy === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousLegacy;
+  }
+}
+
+test("Pi profiles isolate runs, leases and parent indexes without moving legacy history", () => {
+  const original = makeTempRoot();
+  const other = makeTempRoot();
+  try {
+    withAgentEnv({ coding: original }, () => {
+      const { dir, value } = createValidArtifacts(original, { finalText: "original" });
+      recordParentSessionRun("parent-session", ID);
+      const first = tryAcquireRunLease(ID);
+      assert.ok(first.acquired);
+      try {
+        // Simulate switching profiles while the former override is still set.
+        withAgentEnv({ coding: other, legacy: original }, () => {
+          assert.deepEqual(listRunDirs(), []);
+          assert.deepEqual(listParentSessionRuns("parent-session"), []);
+          assert.equal(isRunLeaseActive(ID), false);
+          const second = createValidArtifacts(other, { finalText: "other" });
+          assert.equal(second.dir, resolve(other, "state", "subagents", ID));
+          recordParentSessionRun("parent-session", ID);
+          const lease = tryAcquireRunLease(ID);
+          assert.ok(lease.acquired);
+          lease.lease.release();
+          deleteParentSessionRun("parent-session", ID);
+          assert.equal(existsSync(second.dir), false);
+          assert.deepEqual(listParentSessionRuns("parent-session"), []);
+        });
+        assert.equal(isRunLeaseActive(ID), true);
+        assert.deepEqual(listRunDirs(), [dir]);
+        assert.deepEqual(listParentSessionRuns("parent-session"), [value]);
+        assert.equal(validateRunArtifacts(ID).sessionEntries.length, 1);
+      } finally {
+        first.lease.release();
+      }
+    });
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("state paths follow Pi's default and path expansion, never PI_AGENT_DIR", () => {
+  for (const coding of [undefined, "relative-agent", "~/isolated-agent"]) {
+    for (const legacy of [undefined, makeTempRoot()]) {
+      withAgentEnv({ coding, legacy }, () => {
+        // Path checks only: never create a run under the user's home directory.
+        assert.equal(subagentsStateRoot(), resolve(getSdkAgentDir(), "state", "subagents"));
+      });
+    }
   }
 });
 
