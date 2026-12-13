@@ -18,6 +18,28 @@ function makeTempRoot() {
   return join(tmpdir(), `pi-square-lease-test-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 }
 
+test("delete and resume cannot both reclaim the same dead lease", () => {
+  const root = makeTempRoot();
+  process.env.PI_CODING_AGENT_DIR = root;
+  try {
+    const dir = ensureArtifactsDir(ID);
+    const dead = { token: "lost-owner", pid: 2147483647 };
+    const marker = join(dir, ".reclaim-lost-owner");
+    writeFileSync(join(dir, ".active"), JSON.stringify(dead));
+    // Another process is between verifying the stale token and unlinking it.
+    writeFileSync(marker, JSON.stringify({ token: "winner", pid: process.pid }));
+    assert.equal(tryAcquireRunLease(ID).acquired, false);
+    // If that reclaimer died, its marker must not strand this run.
+    writeFileSync(marker, JSON.stringify({ ...dead, token: "winner" }));
+    const next = tryAcquireRunLease(ID);
+    assert.equal(next.acquired, true);
+    assert.equal(isRunLeaseActive(ID), true);
+    next.lease.release();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a second acquisition returns active without waiting or throwing", () => {
   const root = makeTempRoot();
   process.env.PI_CODING_AGENT_DIR = root;
