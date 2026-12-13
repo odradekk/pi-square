@@ -51,10 +51,13 @@ function makeDetails(artifactsDir, overrides = {}) {
   };
 }
 
-function createSession(script) {
+// `history` is the native message array the child session already holds
+// before this run prompts (a same-ID resume reopens the earlier task's
+// messages); the script appends the run's own messages to it.
+function createSession(script, history = []) {
   let subscriber;
   const session = {
-    state: { messages: [] },
+    state: { messages: [...history] },
     agent: { abort() {} },
     subscribe(fn) {
       subscriber = fn;
@@ -131,6 +134,66 @@ function createSession(script) {
   assert.equal(persisted.phase, "completed");
   assert.equal(persisted.finalText, "# Final\n\nComplete answer.");
   rmSync(artifactsDir, { recursive: true, force: true });
+}
+
+const MODEL = { provider: "provider", id: "model" };
+const USAGE = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } };
+const text = (value) => ({ type: "text", text: value });
+const assistant = (content, stopReason) => ({ role: "assistant", content, usage: USAGE, model: MODEL, stopReason });
+
+// The progress shape #413.2 describes: a nonempty narration plus a read call.
+const PROGRESS = assistant([text("I will check."), { type: "toolCall", id: "call-1", name: "read", arguments: { path: "src/index.ts" } }], "toolUse");
+const READ_RESULT = { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [text("export {}")], isError: false };
+function emitProgress(emit) {
+  emit({ type: "message_end", message: PROGRESS });
+  emit({ type: "tool_execution_start", toolName: "read", args: { path: "src/index.ts" } });
+  emit({ type: "tool_execution_end", toolName: "read", isError: false, result: { content: [text("export {}")] } });
+}
+
+// What a same-ID resume finds in the native session before it prompts.
+const HISTORY = [
+  { role: "user", content: [text("first task")] },
+  assistant([text("previous answer")], "stop"),
+];
+
+const answer = assistant([text("current answer")], "stop");
+const empty = assistant([], "stop");
+for (const { progress, reply, history, missed, expected, phase } of [
+  { progress: true, reply: empty, expected: "", phase: "failed" },
+  { progress: true, reply: answer, expected: "current answer", phase: "completed" },
+  { progress: true, expected: "", phase: "failed" },
+  { history: HISTORY, reply: empty, expected: "", phase: "failed" },
+  { history: HISTORY, expected: "", phase: "failed" },
+  { history: HISTORY, reply: answer, missed: true, expected: "current answer", phase: "failed" },
+]) {
+  const artifactsDir = mkdtempSync(join(tmpdir(), "pi-square-subagent-final-"));
+  try {
+    const details = makeDetails(artifactsDir, { operation: history ? "resume" : "delegate" });
+    const session = createSession(async (emit, current) => {
+      emit({ type: "agent_start" });
+      current.state.messages.push({ role: "user", content: [text("current task")] });
+      if (progress) {
+        emitProgress(emit);
+        current.state.messages.push(PROGRESS, READ_RESULT);
+      }
+      if (!reply) return;
+      current.state.messages.push(reply);
+      if (missed) return; // Only the persisted reply is available for recovery.
+      emit({ type: "message_end", message: reply });
+      emit({ type: "agent_end" });
+    }, history);
+    const result = await promptSession({ session, prompt: "current task", details });
+    assert.equal(result.details.phase, phase);
+    assert.equal(result.details.finalText, expected);
+    assert.equal(result.details.salvagedFinalText, missed ? expected : undefined);
+    assert.doesNotMatch(result.details.rawSessionOutput ?? "", /previous answer/);
+    if (progress) assert.ok(result.details.timeline.some((item) => item.text === "I will check."));
+    const persisted = JSON.parse(readFileSync(join(artifactsDir, "run.json"), "utf8"));
+    assert.equal(persisted.phase, phase);
+    assert.equal(persisted.finalText, expected);
+  } finally {
+    rmSync(artifactsDir, { recursive: true, force: true });
+  }
 }
 
 {

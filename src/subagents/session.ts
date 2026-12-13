@@ -172,7 +172,8 @@ function deriveTerminalPhase(details: SubagentRunDetails, messages: any): void {
     return;
   }
 
-  // Scenario 1: no direct final text, but assistant text can be salvaged from history.
+  // Scenario 1: no direct final text, but this run's last assistant reply
+  // can be salvaged from history.
   if (!details.finalText || !details.finalText.trim()) {
     const salvaged = collectFinalAssistantText(messages);
     if (salvaged && salvaged.trim()) {
@@ -197,13 +198,13 @@ function deriveTerminalPhase(details: SubagentRunDetails, messages: any): void {
   details.phase = "failed";
 }
 
+// Never search past an empty final reply for earlier progress text.
 function collectFinalAssistantText(messages: any): string {
   if (!Array.isArray(messages)) return "";
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message?.role !== "assistant") continue;
-    const text = extractTextFromContent(message.content);
-    if (text) return text;
+    return message.stopReason === "toolUse" ? "" : extractTextFromContent(message.content);
   }
   return "";
 }
@@ -610,11 +611,10 @@ async function promptSession(input: {
           emitUpdate();
           break;
         }
+        // Narration before a tool call belongs in the timeline, not the answer.
         const text = extractTextFromContent(message.content);
-        if (text) {
-          details.finalText = text;
-          pushTimeline(details, { kind: "assistant", text });
-        }
+        details.finalText = message.stopReason === "toolUse" ? "" : text;
+        if (text) pushTimeline(details, { kind: "assistant", text });
         emitUpdate();
         break;
       }
@@ -702,6 +702,10 @@ async function promptSession(input: {
     }
   };
 
+  // Captured before the prompt, so terminal recovery can tell this run's
+  // reply from the earlier task's messages a resume reopened.
+  const runStart = Array.isArray(session?.state?.messages) ? session.state.messages.length : 0;
+
   try {
     emitUpdate();
     executorOwnsSession = true;
@@ -736,7 +740,7 @@ async function promptSession(input: {
         retries: details.retries,
       }));
     }
-    deriveTerminalPhase(details, outcome.messages);
+    deriveTerminalPhase(details, outcome.messages.slice(runStart));
     if (details.phase === "failed" && !details.errorInfo) {
       applyRunFailure(details, createSubagentError({
         code: "SUBAGENT_FAILED",
