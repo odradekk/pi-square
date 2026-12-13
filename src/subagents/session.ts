@@ -475,30 +475,39 @@ function freezeSystemPrompt(prompt: string | undefined): string | undefined {
   return frozen;
 }
 
+interface RunLifecycle {
+  signal?: AbortSignal;
+  // Progress can carry errors before the stream settles. Only a terminal
+  // update commits the result and ends the cancellation window.
+  onUpdate?: (details: SubagentRunDetails, terminal: boolean) => void;
+}
+
 function finishRunFailure(
+  input: RunLifecycle,
   details: SubagentRunDetails,
   error: unknown,
-  defaults: { code?: "INVALID_ARGUMENT" | "UNKNOWN_MODEL" | "CONTEXT_TOO_LARGE" | "SUBAGENT_FAILED"; message?: string; retryable?: boolean } = {},
 ): { details: SubagentRunDetails } {
-  const normalized = error instanceof SubagentError
-    ? error
+  const { operation, id, retries } = details;
+  const failure = input.signal?.aborted
+    ? createSubagentError({
+        code: "ABORTED",
+        message: typeof input.signal.reason === "string" ? input.signal.reason : "Subagent execution was aborted.",
+        operation, id, retries, retryable: false,
+      })
     : normalizeSubagentError(error, {
-        code: defaults.code,
-        message: defaults.message,
-        operation: details.operation,
-        id: details.id,
-        retries: details.retries,
-        retryable: defaults.retryable,
+        operation, id, retries,
+        suggestedAction: isContextOverflowMessage(error) ? "Reduce context and retry." : undefined,
       });
-  applyRunFailure(details, normalized);
+  applyRunFailure(details, failure);
+  pushTimeline(details, { kind: "error", text: failure.info.cause ?? failure.info.message, isError: true });
   details.endedAt = nowMs();
   details.durationMs = details.endedAt - details.startedAt;
-  pushTimeline(details, { kind: "error", text: normalized.info.cause ?? normalized.info.message, isError: true });
   try {
     writeRunState(details.artifactsDir, details);
   } catch {
     // The primary failure remains authoritative when its final state cannot be written.
   }
+  input.onUpdate?.(details, true);
   return { details };
 }
 
@@ -514,13 +523,11 @@ function createChildSettings() {
   });
 }
 
-async function promptSession(input: {
+async function promptSession(input: RunLifecycle & {
   session: any;
   prompt: string;
   details: SubagentRunDetails;
   definitionName?: string;
-  signal?: AbortSignal;
-  onUpdate?: (details: SubagentRunDetails) => void;
   /** Ephemeral live view events (#306); contained, never affects the run. */
   onViewEvent?: (event: ChildViewEvent) => void;
 }): Promise<{ details: SubagentRunDetails }> {
@@ -539,7 +546,7 @@ async function promptSession(input: {
       toolWarnings: Array.isArray(details.toolWarnings) ? details.toolWarnings.map((item) => ({ ...item })) : [],
       usage: { ...details.usage },
       timeline: details.timeline.map((item) => ({ ...item })),
-    });
+    }, false);
   };
   const persistProgress = () => {
     if (persistenceFailure) return;
@@ -716,22 +723,8 @@ async function promptSession(input: {
       onEvent: observeEvent,
       usage: details.usage,
     });
-    if (outcome.status === "error" || (!outcome.prompted && outcome.status === "aborted")) {
-      const raw = outcome.status === "error"
-        ? outcome.error ?? new Error("Child session execution failed.")
-        : Object.assign(new Error("Subagent execution was aborted before it started."), { name: "AbortError" });
-      const normalized = normalizeSubagentError(raw, {
-        operation: details.operation,
-        id: details.id,
-        retries: details.retries,
-        suggestedAction: isContextOverflowMessage(raw) ? "Reduce context and retry." : undefined,
-      });
-      applyRunFailure(details, normalized);
-      details.endedAt = nowMs();
-      details.durationMs = details.endedAt - details.startedAt;
-      pushTimeline(details, { kind: "error", text: normalized.info.cause ?? normalized.info.message, isError: true });
-      emitUpdate();
-      return { details };
+    if (input.signal?.aborted || outcome.status === "error") {
+      return finishRunFailure(input, details, outcome.error ?? new Error("Child session execution failed."));
     }
     if (outcome.terminalAssistantError && !details.errorInfo) {
       applyRunFailure(details, normalizeSubagentError(new Error(outcome.terminalAssistantError), {
@@ -752,33 +745,13 @@ async function promptSession(input: {
         cause: details.error,
       }));
     }
-    if (input.signal?.aborted && details.phase !== "completed") {
-      applyRunFailure(details, createSubagentError({
-        code: "ABORTED",
-        message: "Subagent execution was aborted.",
-        operation: details.operation,
-        id: details.id,
-        retryable: false,
-        retries: details.retries,
-      }));
-    }
     details.endedAt = nowMs();
     details.durationMs = details.endedAt - details.startedAt;
-    emitUpdate();
+    persistProgress();
+    input.onUpdate?.(details, true);
     return { details };
   } catch (error) {
-    const normalized = normalizeSubagentError(error, {
-      operation: details.operation,
-      id: details.id,
-      retries: details.retries,
-      suggestedAction: isContextOverflowMessage(error) ? "Reduce context and retry." : undefined,
-    });
-    applyRunFailure(details, normalized);
-    details.endedAt = nowMs();
-    details.durationMs = details.endedAt - details.startedAt;
-    pushTimeline(details, { kind: "error", text: normalized.info.cause ?? normalized.info.message, isError: true });
-    emitUpdate();
-    return { details };
+    return finishRunFailure(input, details, error);
   } finally {
     if (!executorOwnsSession) {
       try {
@@ -791,7 +764,7 @@ async function promptSession(input: {
 }
 
 /** Runs one fresh delegated background task in a persisted child AgentSession. */
-export async function runSubagentTask(input: {
+export async function runSubagentTask(input: RunLifecycle & {
   ctx: ExtensionContext;
   id: string;
   task: string;
@@ -805,8 +778,6 @@ export async function runSubagentTask(input: {
   modelOverride?: string;
   effortOverride?: string;
   definition?: SubagentDefinition;
-  signal?: AbortSignal;
-  onUpdate?: (details: SubagentRunDetails) => void;
   /** Ephemeral live view events (#306); contained, never affects the run. */
   onViewEvent?: (event: ChildViewEvent) => void;
 }): Promise<{ details: SubagentRunDetails }> {
@@ -945,7 +916,7 @@ export async function runSubagentTask(input: {
     }
     if (startupErrors.length > 0) {
       const message = startupErrors.join(" ");
-      return finishRunFailure(details, createSubagentError({
+      return finishRunFailure(input, details, createSubagentError({
         code: resolvedModel.error ? "UNKNOWN_MODEL" : "INVALID_ARGUMENT",
         message,
         operation: "delegate",
@@ -974,7 +945,7 @@ export async function runSubagentTask(input: {
     const missingSkills = skillsDisabled ? [] : selectedSkillNames.filter((name) => !availableSkills.includes(name));
     if (missingSkills.length > 0) {
       const message = `Unknown skill(s): ${missingSkills.join(", ")}. Available skills: ${availableSkills.join(", ") || "(none)"}.`;
-      return finishRunFailure(details, createSubagentError({
+      return finishRunFailure(input, details, createSubagentError({
         code: "INVALID_ARGUMENT",
         message,
         operation: "delegate",
@@ -1011,7 +982,7 @@ export async function runSubagentTask(input: {
       ...(input.onViewEvent ? { onViewEvent: input.onViewEvent } : {}),
     });
   } catch (error) {
-    if (details) return finishRunFailure(details, error);
+    if (details) return finishRunFailure(input, details, error);
     throw normalizeSubagentError(error, {
       code: "PERSISTENCE_FAILED",
       message: "Unable to initialize the subagent session.",
@@ -1023,7 +994,7 @@ export async function runSubagentTask(input: {
 }
 
 /** Reopens one inactive subagent conversation and appends a new task. */
-export async function resumeSubagentTask(input: {
+export async function resumeSubagentTask(input: RunLifecycle & {
   ctx: ExtensionContext;
   id: string;
   task: string;
@@ -1031,8 +1002,6 @@ export async function resumeSubagentTask(input: {
   anchoredAutoRead?: boolean;
   parentSessionId?: string;
   contextMessages?: ParentContextMessage[];
-  signal?: AbortSignal;
-  onUpdate?: (details: SubagentRunDetails) => void;
   /** Ephemeral live view events (#306); contained, never affects the run. */
   onViewEvent?: (event: ChildViewEvent) => void;
 }): Promise<{ details: SubagentRunDetails }> {
@@ -1145,14 +1114,13 @@ export async function resumeSubagentTask(input: {
     if (resolvedModel.error) startupErrors.push(resolvedModel.error);
     if (effortSpec && !resolvedEffort) startupErrors.push(`Unsupported effort '${effortSpec}'. Supported values: ${ALLOWED_EFFORTS.join(", ")}.`);
     if (startupErrors.length > 0) {
-      const failed = finishRunFailure(details, createSubagentError({
+      return finishRunFailure(input, details, createSubagentError({
         code: resolvedModel.error ? "UNKNOWN_MODEL" : "INVALID_ARGUMENT",
         message: startupErrors.join(" "),
         operation: "resume",
         id: input.id,
         retryable: false,
       }));
-      return failed;
     }
 
     assertPromptCanFit({
@@ -1187,7 +1155,7 @@ export async function resumeSubagentTask(input: {
     );
     details.promptSnapshot = promptSnapshot;
     writeRunState(artifactsDir, details);
-    const result = await promptSession({
+    return await promptSession({
       session: created.session,
       prompt,
       details,
@@ -1195,12 +1163,8 @@ export async function resumeSubagentTask(input: {
       onUpdate: input.onUpdate,
       ...(input.onViewEvent ? { onViewEvent: input.onViewEvent } : {}),
     });
-    return result;
   } catch (error) {
-    if (details) {
-      const failed = finishRunFailure(details, error);
-      return failed;
-    }
+    if (details) return finishRunFailure(input, details, error);
     throw error;
   } finally {
     leaseResult.lease.release();

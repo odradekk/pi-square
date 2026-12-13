@@ -201,6 +201,21 @@ test("queued, detail-update, and final transitions preserve one id", async () =>
   assertCompletion(pi, "completed");
 });
 
+test("cleanup cannot overturn a terminal result already published to the parent", async () => {
+  const observed = observedState();
+  const job = queuedJob(observed);
+  const pi = wireDelivery(observed);
+  setRunSubagentTaskMock(async ({ onUpdate }) => {
+    onUpdate(details("completed"), true);
+    throw new Error("lease cleanup failed after the final write");
+  });
+  startBackgroundJob({ state: observed.state, job, ctx: {}, task: job.details.task, parentSessionId: "parent-session" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(job.status, "completed");
+  assert.equal(job.details.phase, "completed");
+  assertCompletion(pi, "completed");
+});
+
 test("manager resumes use the cancellable background lifecycle and frozen snapshot", async () => {
   process.env.PI_CODING_AGENT_DIR = "/tmp/subagents-test-agent";
   const observed = observedState();

@@ -191,6 +191,66 @@ function deferredRun() {
   };
 }
 
+for (const cancelFirst of [true, false]) {
+  const expected = cancelFirst ? "aborted" : "completed";
+  test(`abort, wait, job and reopened history agree when ${expected} wins`, async () => {
+    const { __testables: { promptSession } } = await loadLocal("../../src/subagents/session.ts");
+    const { readRunState } = await loadLocal("../../src/subagents/artifacts.ts");
+    const probe = createHarness({ busy: true });
+    const job = probe.queue(cancelFirst ? 81 : 82);
+    const request = { ids: [job.id] };
+    const abort = () => probe.abortTool.execute("cancel", request, undefined, undefined, probe.ctx);
+    const ready = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    let emit;
+    const session = {
+      state: { messages: [] }, agent: { abort() {} }, dispose() {},
+      subscribe(fn) { emit = fn; return () => {}; },
+      async prompt() {
+        const message = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "answer" }] };
+        session.state.messages.push(message);
+        emit({ type: "message_end", message });
+        ready.resolve();
+        await finish.promise;
+        emit({ type: "agent_end" });
+      },
+    };
+    let cancellation;
+    let pendingAtCompletion;
+    setRunSubagentTaskMock(({ signal, onUpdate }) => promptSession({
+      session, signal, prompt: job.details.task,
+      details: { ...job.details, sessionId: "native-1", sessionFile: join(job.details.artifactsDir, "session.jsonl") },
+      onUpdate(details, terminal) {
+        onUpdate(details, terminal);
+        // Re-enter before the background lifecycle's await resumes.
+        if (!cancelFirst && details.phase === "completed") {
+          cancellation = abort();
+          pendingAtCompletion = probe.delivery.isPending(job.id);
+        }
+      },
+    }));
+    probe.start(cancelFirst ? 81 : 82);
+    await ready.promise;
+    const waiting = probe.waitTool.execute("wait", request, undefined, undefined, probe.ctx);
+    assert.ok(probe.delivery.isClaimed(job.id));
+    if (cancelFirst) cancellation = abort();
+    finish.resolve();
+    const waited = await waiting;
+    const report = (await cancellation).details.results[0];
+    assert.equal(report.abortApplied, cancelFirst);
+    assert.equal(report.status, expected);
+    assert.equal(waited.details.results[0].status, expected);
+    assert.equal(job.status, expected);
+    assert.equal(job.details.phase, expected);
+    const persisted = readRunState(job.details.artifactsDir);
+    assert.equal(persisted.phase, expected);
+    if (!cancelFirst) assert.equal(pendingAtCompletion, true, "a completed job is immediately waitable");
+    assert.equal(probe.delivery.isPending(job.id), false, "no duplicate result after wait");
+    if (cancelFirst) assert.equal(persisted.errorInfo.code, "ABORTED");
+    else assert.equal(persisted.finalText, "answer");
+  });
+}
+
 // ─── Registration and schema ─────────────────────────────────────────
 
 test("registerAbortSubagentTool exposes abort_subagent with the strict ids schema", () => {
