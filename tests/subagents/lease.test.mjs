@@ -18,9 +18,31 @@ function makeTempRoot() {
   return join(tmpdir(), `pi-square-lease-test-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 }
 
+test("delete and resume cannot both reclaim the same dead lease", () => {
+  const root = makeTempRoot();
+  process.env.PI_CODING_AGENT_DIR = root;
+  try {
+    const dir = ensureArtifactsDir(ID);
+    const dead = { token: "lost-owner", pid: 2147483647 };
+    const marker = join(dir, ".reclaim-lost-owner");
+    writeFileSync(join(dir, ".active"), JSON.stringify(dead));
+    // Another process is between verifying the stale token and unlinking it.
+    writeFileSync(marker, JSON.stringify({ token: "winner", pid: process.pid }));
+    assert.equal(tryAcquireRunLease(ID).acquired, false);
+    // If that reclaimer died, its marker must not strand this run.
+    writeFileSync(marker, JSON.stringify({ ...dead, token: "winner" }));
+    const next = tryAcquireRunLease(ID);
+    assert.equal(next.acquired, true);
+    assert.equal(isRunLeaseActive(ID), true);
+    next.lease.release();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a second acquisition returns active without waiting or throwing", () => {
   const root = makeTempRoot();
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     ensureArtifactsDir(ID);
     const first = tryAcquireRunLease(ID);
@@ -45,7 +67,7 @@ test("a dead owner lease is reclaimed across processes", async () => {
   const childScript = join(tmpdir(), `pi-square-lease-child-${process.pid}-${Date.now()}.mjs`);
   writeFileSync(childScript, `
 import jiti from ${JSON.stringify(jitiPath)};
-process.env.PI_AGENT_DIR = ${JSON.stringify(root)};
+process.env.PI_CODING_AGENT_DIR = ${JSON.stringify(root)};
 const load = jiti(import.meta.url, { moduleCache: false });
 const { ensureArtifactsDir } = await load(${JSON.stringify(resolve(packageRoot, "src", "subagents", "artifacts.ts"))});
 const { tryAcquireRunLease } = await load(${JSON.stringify(resolve(packageRoot, "src", "subagents", "lease.ts"))});
@@ -61,7 +83,7 @@ setInterval(() => {}, 1000);
   child.stdout.on("data", (chunk) => { output += String(chunk); });
   try {
     await waitFor(() => output.includes("ready"), "child lease acquisition", 3000);
-    process.env.PI_AGENT_DIR = root;
+    process.env.PI_CODING_AGENT_DIR = root;
     ensureArtifactsDir(ID);
     assert.equal(tryAcquireRunLease(ID).acquired, false);
 

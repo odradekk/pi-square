@@ -29,15 +29,11 @@ function write(path, content) {
 
 async function withRoot(fn) {
   const dir = root();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
   const previousCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_AGENT_DIR = join(dir, "agent");
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
   try {
     await fn(dir);
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
     if (previousCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousCodingAgentDir;
     rmSync(dir, { recursive: true, force: true });

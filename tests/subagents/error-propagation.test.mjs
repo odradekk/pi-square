@@ -28,7 +28,7 @@ export async function createAgentSession(input) {
   } };
 }
 export function createExtensionRuntime() { return {}; }
-export function getAgentDir() { return ${JSON.stringify(resolve(packageRoot, "..", ".."))}; }
+export function getAgentDir() { return process.env.PI_CODING_AGENT_DIR; }
 export class DefaultResourceLoader {
   constructor(options = {}) { this.options = options; }
   async reload() {}
@@ -55,7 +55,7 @@ const load = jiti(import.meta.url, {
 const { registerSubagentTool } = await load(join(packageRoot, "src", "subagents", "tool.ts"));
 const { attachDeliveryController, createBackgroundState } = await load(join(packageRoot, "src", "subagents", "background.ts"));
 const { createSubagentDeliveryCore } = await load(join(packageRoot, "src", "subagents", "delivery.ts"));
-process.env.PI_AGENT_DIR = root;
+process.env.PI_CODING_AGENT_DIR = root;
 mkdirSync(root, { recursive: true });
 
 test("background envelope exposes silent child tool failures as a structured error", async () => {
@@ -67,6 +67,7 @@ test("background envelope exposes silent child tool failures as a structured err
   const tools = new Map();
   const pi = {
     registerTool(definition) { tools.set(definition.name, definition); },
+    on() {},
     registerMessageRenderer() {},
     registerCommand() {},
     sendMessage(message, options) { sent.push({ message, options }); },

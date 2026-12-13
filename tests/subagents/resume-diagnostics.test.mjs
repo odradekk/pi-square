@@ -11,7 +11,7 @@ const { createSubagentDeliveryCore } = await loadDeliveryModule();
 
 const ID = "subagent_00000000-0000-4000-8000-000000000091";
 const agentRoot = join(tmpdir(), `pi-square-resume-tool-${process.pid}-${Date.now()}`);
-process.env.PI_AGENT_DIR = agentRoot;
+process.env.PI_CODING_AGENT_DIR = agentRoot;
 mkdirSync(agentRoot, { recursive: true });
 
 // The activity lease is imported lazily through the real lease seam so the
@@ -23,6 +23,7 @@ function tool() {
   const tools = new Map();
   registerSubagentTool({
     registerTool(definition) { tools.set(definition.name, definition); },
+    on() {},
     registerMessageRenderer() {},
     registerCommand() {},
     getThinkingLevel() { return "off"; },

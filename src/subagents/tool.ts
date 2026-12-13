@@ -170,6 +170,23 @@ function registerNotificationRenderer(pi: ExtensionAPI): void {
   );
 }
 
+const SUBAGENT_TOOL_NAMES = new Set([
+  "delegate_subagent",
+  "resume_subagent",
+  "wait_subagent",
+  "abort_subagent",
+]);
+
+function isSubagentToolErrorResult(toolName: string, details: unknown): boolean {
+  if (!SUBAGENT_TOOL_NAMES.has(toolName) || !details || typeof details !== "object") return false;
+  if ("status" in details && details.status === "error") return true;
+  // An abort report may also list failed or aborted children, but only a
+  // wait treats those outcomes as a failure of the tool call itself.
+  return toolName === "wait_subagent"
+    && "consumed" in details && details.consumed === true
+    && "results" in details && Array.isArray(details.results)
+    && details.results.some((entry) => entry?.status === "failed" || entry?.status === "aborted");
+}
 
 export function registerSubagentTool(
   pi: ExtensionAPI,
@@ -178,6 +195,11 @@ export function registerSubagentTool(
   blockingCallRegistry?: SubagentBlockingCallRegistry,
 ): void {
   registerNotificationRenderer(pi);
+  // Pi 0.84.2 ignores `isError` on resolved execute() results. Correct the
+  // native flag here so we can keep structured details and sibling output.
+  pi.on("tool_result", (event) => {
+    if (!event.isError && isSubagentToolErrorResult(event.toolName, event.details)) return { isError: true };
+  });
   const register = (definition: ToolDefinition<any, any, any>) => {
     pi.registerTool(decorate ? decorate(definition) : definition);
   };

@@ -22,7 +22,7 @@ function makeTempRoot() {
 }
 
 function createValidArtifacts(root) {
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   const artifactsDir = ensureArtifactsDir(ID);
   const file = join(artifactsDir, "session.jsonl");
   initializeSessionFile({

@@ -62,7 +62,7 @@ function messageEntry(id, message, timestamp = "2025-01-01T00:00:00Z") {
  * session file beside it.
  */
 function writeChildArtifacts(testRoot, id, lines) {
-  process.env.PI_AGENT_DIR = testRoot;
+  process.env.PI_CODING_AGENT_DIR = testRoot;
   const artifactsDir = join(testRoot, "state", "subagents", id);
   mkdirSync(artifactsDir, { recursive: true });
   const sessionFile = join(artifactsDir, "session.jsonl");
@@ -134,7 +134,7 @@ function manualFeed() {
 
 test("the registry composes one ordered transcript from the feed and the pager", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     const { sessionFile } = writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "task text" }] }),
@@ -239,15 +239,15 @@ test("the registry composes one ordered transcript from the feed and the pager",
     );
     registry.releaseAll();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("the registry retains one transcript per child and observes exactly one at a time", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "child a" }] }),
@@ -294,15 +294,15 @@ test("the registry retains one transcript per child and observes exactly one at 
       "a released child observes nothing: the late event never reached its transcript",
     );
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("a registry without a feed stays persisted-only", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     const { sessionFile } = writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "task" }] }),
@@ -318,15 +318,15 @@ test("a registry without a feed stays persisted-only", () => {
     assert.equal(transcript.snapshot().items.length, 2);
     registry.releaseAll();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("a throwing transcript subscriber is contained as the bounded diagnostic and never breaks the feed", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "task" }] }),
@@ -361,15 +361,15 @@ test("a throwing transcript subscriber is contained as the bounded diagnostic an
     );
     registry.releaseAll();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("the external catch-up reconciles the retained transcript and notifies exactly once per change", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     const { sessionFile } = writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "task" }] }),
@@ -402,8 +402,8 @@ test("the external catch-up reconciles the retained transcript and notifies exac
     assert.deepEqual(changes, [], "no change means no notification");
     registry.releaseAll();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -413,7 +413,7 @@ test("the external catch-up reconciles the retained transcript and notifies exac
 
 test("the overlay renders exactly what the module's ordered transcript carries", () => {
   const root = transcriptRoot();
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     const { sessionFile } = writeChildArtifacts(root, ID, [
       messageEntry("e1", { role: "user", content: [{ type: "text", text: "task text" }] }),
@@ -473,8 +473,8 @@ test("the overlay renders exactly what the module's ordered transcript carries",
       "the confirmed record keeps its native persisted position");
     registry.releaseAll();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
