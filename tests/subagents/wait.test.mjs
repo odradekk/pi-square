@@ -515,38 +515,58 @@ test("an oversized agent name and model string never enter the wait details", as
 
 // ─── History deletion while waiting (manager delete-history path) ────
 
-test("deleting a claimed run's history ends the wait deterministically without touching a later claim", async () => {
-  const probe = createHarness({ busy: true });
-  probe.queue(1);
-  probe.queue(2);
+test("deleting a claimed completed run's history ends the wait immediately in either order without waiting for a running sibling", async () => {
+  for (const order of [[id(1), id(2)], [id(2), id(1)]]) {
+    const probe = createHarness({ busy: true });
+    const runningA = probe.queue(1);
+    runningA.status = "running";
+    runningA.details.phase = "running";
+    probe.queue(2);
+    probe.finish(2, "completed", { finalText: "deleted-B" });
+    assert.equal(probe.delivery.isPending(id(2)), true);
+    assert.equal(probe.delivery.isSent(id(2)), false);
 
-  const pending = probe.waitTool.execute("call", { ids: [id(1), id(2)] }, undefined, undefined, probe.ctx);
-  await waitFor(() => probe.delivery.isClaimed(id(1)) && probe.delivery.isClaimed(id(2)), "claims registered");
+    let settled = false;
+    const pending = probe.waitTool
+      .execute("call", { ids: order }, undefined, undefined, probe.ctx)
+      .then((res) => {
+        settled = true;
+        return res;
+      });
+    await waitFor(() => probe.delivery.isClaimed(id(1)) && probe.delivery.isClaimed(id(2)), "claims registered");
 
-  // The manager delete-history action on a claimed active run: the persisted
-  // history goes and delivery.remove ends the reservation for the identity.
-  probe.delivery.remove(id(1));
+    // The manager delete-history action on completed B while A is still running:
+    // delivery.remove ends B's reservation and pending entry.
+    probe.delivery.remove(id(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, true, `deleting B settles [${order.join(", ")}] immediately without A finishing`);
 
-  const result = await pending;
-  assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, "SESSION_HISTORY_UNAVAILABLE");
-  assert.match(result.content[0].text, /deleted while waiting/);
-  assert.equal(probe.delivery.isClaimed(id(2)), false, "the sibling claim was released, not left hanging");
-  assert.equal(probe.state.background.jobs.get(id(2)).status, "queued", "the sibling child was untouched");
+    const result = await pending;
+    assert.equal(result.isError, true);
+    assert.equal(result.details.error.code, "SESSION_HISTORY_UNAVAILABLE");
+    assert.equal(result.details.error.id, id(2));
+    assert.match(result.content[0].text, /deleted while waiting/);
+    assert.equal(probe.delivery.isClaimed(id(1)), false, "the running sibling claim was released, not left hanging");
+    assert.equal(probe.state.background.jobs.get(id(1)).status, "running", "the running sibling child was untouched");
+    assert.equal(probe.delivery.isClaimed(id(2)), false);
+    assert.equal(probe.delivery.isPending(id(2)), false);
 
-  // A later waiter may claim the freed identity; the old handle cannot
-  // consume or release the new owner's result.
-  probe.finish(2, "completed");
-  probe.queue(1);
-  const second = probe.waitTool.execute("call-2", { ids: [id(1)] }, undefined, undefined, probe.ctx);
-  await waitFor(() => probe.delivery.isClaimed(id(1)), "second claim registered");
-  probe.finish(1, "completed");
-  const secondResult = await second;
-  assert.equal(secondResult.isError, undefined, "the new owner consumes its own result");
-  // The released sibling's completed result rejoined the automatic schedule
-  // and stays pending for its delivery; the re-claimed identity was consumed.
-  assert.equal(probe.delivery.isPending(id(2)), true);
-  assert.equal(probe.delivery.isPending(id(1)), false);
+    // Released A keeps its result on completion, and a later waiter may claim
+    // both A and a fresh run under B's identity without interference.
+    probe.finish(1, "completed", { finalText: "from-A" });
+    assert.equal(probe.delivery.isPending(id(1)), true, "released A's result stays pending for later consumption");
+    probe.queue(2);
+    const second = probe.waitTool.execute("call-2", { ids: [id(1), id(2)] }, undefined, undefined, probe.ctx);
+    await waitFor(() => probe.delivery.isClaimed(id(1)) && probe.delivery.isClaimed(id(2)), "second claims registered");
+    probe.finish(2, "completed", { finalText: "from-B-next" });
+    const secondResult = await second;
+    assert.equal(secondResult.isError, undefined, "the later waiter consumes both results");
+    assert.deepEqual(secondResult.details.ids, [id(1), id(2)]);
+    assert.equal(secondResult.details.results[0].run.result, "from-A");
+    assert.equal(secondResult.details.results[1].run.result, "from-B-next");
+    assert.equal(probe.delivery.isPending(id(1)), false);
+    assert.equal(probe.delivery.isPending(id(2)), false);
+  }
 });
 
 // ─── Resume blocking ─────────────────────────────────────────────────
