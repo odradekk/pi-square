@@ -1,7 +1,0 @@
----
-"@odradekk/pi-square": major
----
-
-Retire pi-square's display support for Pi's built-in `grep` and `find` tools and remove the `search` tool family with no compatibility layer. The built-in override registrations, argument and target handling, output parsing, error and summary rendering, preview and lifecycle branches, catalog entries, and the unused `matches` rendering model and orphan helpers are removed, leaving five decorated Pi built-ins (`read`, `ls`, `edit`, `write`, and non-Windows `bash`) and four families (`filesystem`, `execution`, `remote`, and `workflow`). Pi's own built-in `grep` and `find` tools remain Pi-owned; users control their availability through Pi configuration such as `defaultTools` or `--exclude-tools`, not through a pi-square policy.
-
-Config V2 rejects `display.families.search` as an unknown key, `/display` and migration no longer accept the `search` family, and the public `./display` Adapter v1 no longer accepts `family: "search"`. The `text-search` test suite and the old `find`, `grep`, and `expanded-result-search` design documents are removed; README, `AGENTS.md`, notices, and active design docs describe the five decorated built-ins, four families, and Pi-owned search policy. ADR-0020 records this retirement and supersedes the display-side consequences of ADR-0010 while updating the family count recorded by ADR-0019. This major release removes a public Adapter v1 family value, a Config V2 family field, and two built-in display overrides.
