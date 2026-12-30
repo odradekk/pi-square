@@ -145,7 +145,7 @@ export function toolArgListFirst(value: unknown): unknown {
  * registries rather than model-authored text. A tool-name-shaped head in
  * arbitrary timeline text proves nothing and never displays as an identity.
  */
-const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set([...catalogToolNames(), "submit_shadow_result"]);
+const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set(catalogToolNames());
 
 function isKnownTool(name: string): boolean {
   return KNOWN_TOOL_NAMES.has(name);

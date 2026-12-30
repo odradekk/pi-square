@@ -84,7 +84,7 @@ export interface SubagentDefinition {
 /**
  * A definition file that was rejected whole — a parse failure or an overlay
  * merge failure. Carried beside valid definitions so management surfaces can
- * show which file is broken and why, following the Shadow Minds registry shape.
+ * show which file is broken and why.
  */
 export interface InvalidSubagentDefinition {
   /** The parsed definition name when one survived; otherwise the rejected file's stem. */

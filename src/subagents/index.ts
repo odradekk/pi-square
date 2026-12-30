@@ -145,8 +145,7 @@ export default function registerSubagents(
   // advances only where main provably accepted the prompt: at
   // `before_agent_start` for an idle prompt (Pi emits it after preflight, once
   // the message array is built), and at the user `message_start` for a
-  // steer/follow-up queued during a streaming run — the same commit
-  // discipline the Shadow Minds scheduler uses for its task epochs.
+  // steer/follow-up queued during a streaming run.
   // Delivery timing and confirmation (ADR-0009). The delivery core subscribes
   // the Pi lifecycle itself: a running parent receives results at a turn
   // boundary, a naturally settled parent at once, and an interrupted parent

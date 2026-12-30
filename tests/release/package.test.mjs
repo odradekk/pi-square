@@ -54,12 +54,10 @@ const requiredPackFiles = [
   "package.json",
   "src/index.ts",
   "src/display-api.ts",
-  "shadow-minds/example.md",
-  "shadow-minds/schema-reference.md",
   "subagents/example_profile.yaml",
   "subagents/schema-reference.md",
 ];
-const rejectedShadowAsset = spawnSync(
+const rejectedUnknownFile = spawnSync(
   process.execPath,
   [join(packageRoot, "scripts", "verify-pack.mjs")],
   {
@@ -68,13 +66,13 @@ const rejectedShadowAsset = spawnSync(
       size: 1,
       unpackedSize: 1,
       entryCount: requiredPackFiles.length + 1,
-      files: [...requiredPackFiles, "shadow-minds/unexpected.md"].map((path) => ({ path })),
+      files: [...requiredPackFiles, "tests/unexpected.test.mjs"].map((path) => ({ path })),
     }]),
     encoding: "utf8",
   },
 );
-assert.notEqual(rejectedShadowAsset.status, 0, "the publication verifier rejects a third Shadow reference asset");
-assert.match(rejectedShadowAsset.stderr, /unexpected publication file: shadow-minds\/unexpected\.md/);
+assert.notEqual(rejectedUnknownFile.status, 0, "the publication verifier rejects an unallowlisted file");
+assert.match(rejectedUnknownFile.stderr, /unexpected publication file: tests\/unexpected\.test\.mjs/);
 for (const name of readdirSync(join(packageRoot, ".changeset"))) {
   if (!name.endsWith(".md") || name === "README.md") continue;
   const content = readFileSync(join(packageRoot, ".changeset", name), "utf8");

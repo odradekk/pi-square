@@ -18,8 +18,8 @@
  * semantics. Callers hold the policy-parameterized core directly; no adapter
  * redeclares the core's members (odradekk/pi-square#372).
  * Adapters that never claim keep exactly their previous automatic-delivery
- * semantics. The shared head/tail text budget (`clipWithHeadTail`) also lives
- * here for the Subagent and Shadow Minds adapters.
+ * semantics. The shared head/tail text budget (`clipWithHeadTail`) already lives
+ * here for the Subagent delivery adapter.
  *
  * The core also owns its Pi lifecycle wiring: `subscribeDeliveryLifecycle`
  * hands the delivery signals (agent start, turn end, agent end, message

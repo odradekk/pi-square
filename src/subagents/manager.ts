@@ -1006,7 +1006,6 @@ export class SubagentManager implements Component, Focusable {
     return entries.map((entry, index) => {
       const marker = index === selected ? this.theme.fg("accent", "›") : " ";
       if (entry.kind === "invalid") {
-        // The error-hue marker follows the Shadow Minds invalid-entry grammar.
         const badge = this.theme.fg("error", "!");
         return `${marker} ${badge} ${this.theme.fg("error", entry.invalid.id)}  ${this.theme.fg("dim", "invalid")}`;
       }

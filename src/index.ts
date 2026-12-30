@@ -13,7 +13,6 @@ import registerFooter from "./footer";
 import registerNotifications from "./notifications";
 import registerPromptManager from "./prompt-manager";
 import registerShellTools from "./shell";
-import registerShadowMinds from "./shadow-minds";
 import registerSshTool from "./ssh";
 import registerSubagents from "./subagents";
 import registerTodo from "./todo";
@@ -73,7 +72,6 @@ export default function piSquare(pi: ExtensionAPI): void {
   registerTodo(pi, () => display.runtime);
   registerWebTools(pi, () => display.runtime);
   const subagents = registerSubagents(pi, () => display.runtime, () => display.config);
-  registerShadowMinds(pi, () => display.config);
   registerFooter(pi);
   registerShellTools(pi, {}, () => display.runtime);
   registerSshTool(pi, () => display.config, confirmations, () => display.runtime);
