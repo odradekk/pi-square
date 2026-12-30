@@ -52,7 +52,7 @@ function makeDef(name) {
 function renderResult(decorated, args, details, text, opts = {}) {
   const call = decorated.renderCall(args, plainTheme, makeCtx(args, {}, { argsComplete: true, executionStarted: true }));
   return decorated.renderResult(
-    { content: [{ type: "text", text }], details, ...(opts.isError ? { isError: true } : {}) },
+    { content: opts.content ?? [{ type: "text", text }], details, ...(opts.isError ? { isError: true } : {}) },
     { expanded: opts.expanded ?? false, isPartial: opts.isPartial ?? false },
     plainTheme,
     makeCtx(args, {}, {
@@ -513,6 +513,258 @@ function renderResult(decorated, args, details, text, opts = {}) {
     assert.match(text, /2024-01-02/, `search date renders at width ${width}`);
     assert.match(text, /News Source/, `search source renders at width ${width}`);
   }
+  runtime.dispose();
+}
+
+
+// ═════════════════════ P1: web_image_search ══════════════════════════
+
+const IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_image_search"), () => runtime);
+  const args = { query: "red panda", limit: 8, recency: "week", language: "en", country: "US", focus: [1, 2] };
+  const details = {
+    query: "red panda",
+    limit: 8,
+    phase: "done",
+    endpoint: "svip.jina.ai",
+    count: 2,
+    sheets: 1,
+    focusImages: 1,
+    imagesAttached: 2,
+    omitted: 0,
+    returnUrls: false,
+    recency: "week",
+    note: "Sheets are unavailable from the fallback endpoint.",
+    results: [
+      { index: 1, title: "Red Panda", imageUrl: "https://images.example/panda.jpg", pageUrl: "https://example.com/panda", host: "example.com", width: 1600, height: 900, engine: "google" },
+      { index: 2, title: "Sleepy Panda", imageUrl: "https://images.example/sleep.jpg", pageUrl: "https://example.com/sleep", host: "example.com", width: 800, height: 600, source: "Flickr" },
+    ],
+  };
+  const collapsed = renderResult(decorated, args, details, "[1] Red Panda", { expanded: false });
+  const collapsedText = stripVTControlCharacters(collapsed.render(100).join("\n"));
+  assert.equal(collapsed.render(100).length, 1, "collapsed image search renders exactly one row");
+  assert.match(collapsedText, /^●|^✓/, "collapsed image search keeps a lifecycle marker");
+  assert.match(collapsedText, /Image search/, "collapsed keeps the Image search title");
+  assert.match(collapsedText, /red panda/, "collapsed keeps the query target");
+  assert.match(collapsedText, /2 images · 1 sheet/, "collapsed states image and sheet counts inline");
+  assert.doesNotMatch(collapsedText, /Red Panda|images\.example/, "collapsed hides result payload");
+
+  const resultWithImage = renderResult(decorated, args, details, "[1] Red Panda", {
+    expanded: true,
+    content: [
+      { type: "text", text: "[1] Red Panda\n    image: https://images.example/panda.jpg" },
+      { type: "image", data: IMAGE_BASE64, mimeType: "image/png" },
+    ],
+  });
+  const expandedText = stripVTControlCharacters(resultWithImage.render(100).join("\n"));
+  assert.match(expandedText, /1\s+Red Panda/, "expanded shows numbered image records");
+  assert.match(expandedText, /example\.com · 1600×900 · image/, "record body shows host, size, and an image label");
+  assert.match(expandedText, /images\.example\/panda\.jpg · google/, "record body shows the image URL and engine");
+  assert.match(expandedText, /2\s+Sleepy Panda/, "expanded shows the second image record");
+  assert.match(expandedText, /limit 8 · recency week · lang en · country US · focus 1,/, "option row shows image search options");
+  assert.match(expandedText, /2 images attached for the model/, "expanded states the attached image count");
+  assert.match(expandedText, /Sheets are unavailable from the fallback endpoint\./, "expanded shows the degraded-path note");
+  assert.ok(!expandedText.includes(IMAGE_BASE64), "expanded display never renders base64 image data");
+  assert.ok(!expandedText.includes("data:image"), "expanded display never renders a bitmap data URI");
+  for (const width of [39, 40, 63, 64, 80, 99, 100, 120]) {
+    assert.ok(resultWithImage.render(width).every((line) => visibleWidth(line) <= width), `web_image_search bounded at ${width}`);
+  }
+  runtime.dispose();
+}
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_image_search"), () => runtime);
+  const args = { query: "nothing" };
+  const details = { query: "nothing", limit: 8, phase: "done", count: 0, results: [] };
+  const empty = renderResult(decorated, args, details, "No images found.", { expanded: false });
+  assert.match(stripVTControlCharacters(empty.render(80).join("\n")), /No images/);
+  assert.equal(empty.render(80).length, 1);
+
+  const errorDetails = { query: "denied", limit: 8, phase: "done", error: "HTTP 401: unauthorized" };
+  const failed = renderResult(decorated, { query: "denied" }, errorDetails, "Search error: HTTP 401", { expanded: true });
+  const failedText = stripVTControlCharacters(failed.render(100).join("\n"));
+  assert.match(failedText, /Search provider returned 401/, "image search error renders one sentence");
+  runtime.dispose();
+}
+
+// ═════════════════════ P1: web_fetch screenshot and pageshot ══════════
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_fetch"), () => runtime);
+  const args = { urls: ["https://example.com/shot"], mode: "screenshot" };
+  const page = {
+    url: "https://example.com/shot",
+    title: "Shot Page",
+    lines: 0,
+    retried: false,
+    start: 0,
+    end: 100,
+    bodyStart: 10,
+    screenshotMode: "screenshot",
+    imageWidth: 1024,
+    imageHeight: 1024,
+    imageMimeType: "image/png",
+    imageAttached: true,
+    imageSource: "inline",
+  };
+  const details = {
+    urls: ["https://example.com/shot"],
+    succeeded: 1,
+    failed: 0,
+    phase: "done",
+    captureMode: "screenshot",
+    imagesAttached: 1,
+    results: [{ url: "https://example.com/shot", finalUrl: "https://example.com/shot", lines: 0, retried: false }],
+    failedUrls: [],
+    pages: [page],
+  };
+  const screenshotContent = [
+    { type: "text", text: "## Shot Page\nURL: https://example.com/shot\nScreenshot: 1024×1024 (image/png)" },
+    { type: "image", data: IMAGE_BASE64, mimeType: "image/png" },
+  ];
+  const collapsed = renderResult(decorated, args, details, "## Shot Page", { expanded: false, content: screenshotContent });
+  const collapsedLines = collapsed.render(100);
+  assert.equal(collapsedLines.length, 1, "collapsed screenshot fetch renders exactly one row");
+  assert.match(stripVTControlCharacters(collapsedLines.join("\n")), /1 page captured/, "collapsed screenshot summary says one page captured");
+
+  const expanded = renderResult(decorated, args, details, "## Shot Page", { expanded: true, content: screenshotContent });
+  const expandedText = stripVTControlCharacters(expanded.render(100).join("\n"));
+  assert.match(expandedText, /example\.com\/shot · screenshot · 1024×1024 · image/, "record body states screenshot mode, size, and attachment");
+  assert.match(expandedText, /mode screenshot/, "option row states the screenshot mode");
+  assert.match(expandedText, /1 screenshot attached for the model/, "expanded states the attached screenshot summary");
+  assert.ok(!expandedText.includes(IMAGE_BASE64), "screenshot display never renders base64 data");
+  assert.ok(!expandedText.includes("data:image"), "screenshot display never renders a bitmap");
+  for (const width of [39, 40, 63, 64, 80, 99, 100, 120]) {
+    assert.ok(expanded.render(width).every((line) => visibleWidth(line) <= width), `web_fetch screenshot bounded at ${width}`);
+  }
+  runtime.dispose();
+}
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_fetch"), () => runtime);
+  const args = { urls: ["https://example.com/a", "https://example.com/b"], mode: "pageshot" };
+  const details = {
+    urls: ["https://example.com/a", "https://example.com/b"],
+    succeeded: 1,
+    failed: 1,
+    phase: "done",
+    captureMode: "pageshot",
+    imagesAttached: 1,
+    results: [{ url: "https://example.com/a", finalUrl: "https://example.com/a", lines: 0, retried: false }],
+    failedUrls: [{ url: "https://example.com/b", error: "Screenshot was not returned", retried: false }],
+    pages: [
+      { url: "https://example.com/a", title: "A", lines: 0, retried: false, start: 0, end: 100, screenshotMode: "pageshot", imageWidth: 1024, imageHeight: 6000, imageAttached: true, imageSource: "inline" },
+      { url: "https://example.com/b", title: "b", lines: 0, retried: false, error: "Screenshot was not returned", start: 110, end: 150, screenshotMode: "pageshot" },
+    ],
+  };
+  const partial = renderResult(decorated, args, details, "## A", { expanded: false });
+  const partialText = stripVTControlCharacters(partial.render(100).join("\n"));
+  assert.match(partialText, /1 of 2 pages captured/, "partial screenshot failure states captured and requested counts");
+  assert.equal(partial.render(100).length, 1);
+
+  const twoCaptured = renderResult(
+    decorated,
+    { urls: ["https://example.com/a", "https://example.com/b"], mode: "screenshot" },
+    {
+      ...details,
+      succeeded: 2,
+      failed: 0,
+      captureMode: "screenshot",
+      failedUrls: [],
+      pages: details.pages.map((page) => ({ ...page, error: undefined, screenshotMode: "screenshot", imageHeight: 1024 })),
+    },
+    "## A",
+    { expanded: false },
+  );
+  assert.match(stripVTControlCharacters(twoCaptured.render(100).join("\n")), /2 pages captured/);
+  runtime.dispose();
+}
+
+// ═════════════════════ P1: web_fetch question display ═════════════════
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_fetch"), () => runtime);
+  const args = { urls: ["https://example.com/doc"], question: "What is X?", passages: 2, passage_size: 150 };
+  const details = {
+    urls: ["https://example.com/doc"],
+    succeeded: 1,
+    failed: 0,
+    phase: "done",
+    results: [{ url: "https://example.com/doc", finalUrl: "https://example.com/doc", lines: 5, tokens: 100, retried: false }],
+    failedUrls: [],
+    pages: [{
+      url: "https://example.com/doc",
+      title: "Doc Page",
+      lines: 5,
+      tokens: 100,
+      retried: false,
+      start: 0,
+      end: 200,
+      bodyStart: 60,
+      snippetSource: "content",
+      rerankScore: 0.87,
+      passages: 2,
+    }],
+  };
+  const collapsed = renderResult(decorated, args, details, "## Doc Page", { expanded: false });
+  assert.match(stripVTControlCharacters(collapsed.render(100).join("\n")), /1 page fetched/);
+  const expanded = renderResult(decorated, args, details, "## Doc Page", { expanded: true });
+  const expandedText = stripVTControlCharacters(expanded.render(100).join("\n"));
+  assert.match(expandedText, /question What is X\? · passages 2 · passage_size 150/, "option row shows question options");
+  assert.match(expandedText, /example\.com\/doc · 5 lines · 100 tokens · excerpt/, "record body marks the excerpt source");
+  assert.match(expandedText, /Doc Page/, "expanded question record shows the title");
+
+  const fallbackArgs = { urls: ["https://example.com/doc"], question: "What is X?" };
+  const fallbackDetails = {
+    ...details,
+    pages: [{
+      url: "https://example.com/doc",
+      title: "Full Page",
+      lines: 20,
+      retried: false,
+      start: 0,
+      end: 300,
+      bodyStart: 80,
+      snippetSource: "full_content",
+      note: "Question extraction returned no ranked excerpt; returned the full page content instead.",
+    }],
+  };
+  const fallback = renderResult(decorated, fallbackArgs, fallbackDetails, "## Full Page", { expanded: true });
+  const fallbackText = stripVTControlCharacters(fallback.render(100).join("\n"));
+  assert.match(fallbackText, /full page/, "fallback record marks full page content");
+  assert.match(fallbackText, /Notes/, "expanded fallback shows a Notes section");
+  assert.match(fallbackText, /Question extraction returned no ranked excerpt/, "Notes section states the fallback reason");
+  runtime.dispose();
+}
+
+// ═════════════════════ P1: web_search recency display ═════════════════
+
+{
+  const runtime = newRuntime();
+  const decorated = decorateInternalTool(makeDef("web_search"), () => runtime);
+  const args = { queries: ["rust async"], recency: "day" };
+  const details = {
+    queries: ["rust async"],
+    failedQueries: [],
+    count: 5,
+    phase: "done",
+    recency: "day",
+    endpoint: "svip.jina.ai",
+    totalBeforeDedup: 1,
+    totalAfterDedup: 1,
+    results: [{ title: "Fresh", url: "https://example.com/fresh", description: "New", provenance: "[q1#1]", date: "2026-01-02" }],
+  };
+  const expanded = renderResult(decorated, args, details, "[1] Fresh", { expanded: true });
+  const text = stripVTControlCharacters(expanded.render(100).join("\n"));
+  assert.match(text, /recency day/, "web_search option row shows the recency filter");
+  assert.match(text, /Fresh/, "web_search results still render");
   runtime.dispose();
 }
 

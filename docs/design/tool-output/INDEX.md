@@ -119,7 +119,7 @@ removes the majority of the individual defects that the tool documents list.
 | Pattern | Tools affected | Typical fix |
 |---|---|---|
 | Uppercase built-in titles and absolute paths | `read`, `ls`, `edit`, `write` | C1 and C2 |
-| Collapsed body dumps the model-facing payload | `read`, `write`, `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh` | C4 one-row collapsed entry; the payload moves to the expanded body |
+| Collapsed body dumps the model-facing payload | `read`, `write`, `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`, `ssh` | C4 one-row collapsed entry; the payload moves to the expanded body |
 | Expanded body adds only a section that repeats the header | `read`, `ls`, `write`, and the whole remote family | Remove `QUERY`, `FILE`, `TARGET`, `DIRECTORY`, `REQUEST`, and `SUMMARY` |
 | Key-value metadata rows and coded fields | every family | State the same facts in the inline summary |
 | A failure body is rendered twice | `pwsh`, `ssh` | Render the error stream once |
@@ -150,3 +150,4 @@ removes the majority of the individual defects that the tool documents list.
 | 18 | `todo` | workflow | [todo.md](todo.md) | Designed |
 | 19 | `ask` | workflow | [ask.md](ask.md) | Designed |
 | 20 | `time` | workflow | [time.md](time.md) | Designed |
+| 21 | `web_image_search` | remote | [web-image-search.md](web-image-search.md) | Implemented |

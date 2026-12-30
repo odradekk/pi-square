@@ -72,7 +72,7 @@ try {
   const expectedTools = [
     "ask", "insert",
     "library_docs", "library_search", "replace",
-    "todo", "web_fetch", "web_search",
+    "todo", "web_fetch", "web_image_search", "web_search",
   ];
   const allToolNames = extensionsResult.runtime.getAllTools().map((tool) => tool.name).sort();
   const extensionTools = allToolNames.filter((name) => expectedTools.includes(name));

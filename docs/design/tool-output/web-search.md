@@ -5,9 +5,9 @@
 
 **Status:** Implemented.
 
-`web_search`, `web_fetch`, `library_search`, and `library_docs` share one remote-record grammar. This
-document is the reference for the group; the other three record only their
-differences.
+`web_search`, `web_image_search`, `web_fetch`, `library_search`, and
+`library_docs` share one remote-record grammar. This document is the reference
+for the group; the other four record only their differences.
 
 ## Current output
 
@@ -127,10 +127,23 @@ only in the expanded body, at the end of the URL row:
 ```
 
 Request options that the header does not show — `limit`, `sites`, `country`,
-`language`, `no_cache`, `kind` — appear as one bounded muted row above the
-section, and only when the model set them. `kind: "news"` requests news results
-and is billed by the provider at a higher rate (5×); the default `"web"` sends
-no `type` field.
+`language`, `no_cache`, `kind`, `recency` — appear as one bounded muted row
+above the section, and only when the model set them. `kind: "news"` requests
+news results and is billed by the provider at a higher rate (5×); the default
+`"web"` sends no `type` field.
+
+`recency` (`"day"`, `"week"`, `"month"`, or `"year"`) sends `tbs` (`qdr:d`,
+`qdr:w`, `qdr:m`, `qdr:y`) to `svip.jina.ai`, appends `(<query>) (site:a OR
+site:b)` operators when `sites` is set, and maps `snippet` to the description
+while keeping `date` and `engine` as normalized provider metadata. When
+`svip.jina.ai` returns 404, 405, 5xx, times out, fails at the network layer,
+returns non-JSON, or omits `results`, the query falls back to `s.jina.ai`
+without the recency filter. The result then states `Note: Results from the
+fallback endpoint s.jina.ai did not apply the recency filter.` and `details`
+records `recencyFallback: true` and `endpoint: "s.jina.ai"`. HTTP 401, 403, 429,
+and caller cancellation never fall back. Combining `recency` with `kind:
+"news"` is rejected as a parameter error. Without `recency`, `s.jina.ai` is
+used unchanged.
 
 When the provider returns a result date or source, the expanded record carries
 the date and source after the URL, and the model-facing text adds one combined

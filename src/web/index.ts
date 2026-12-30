@@ -4,6 +4,7 @@ import type { DisplayRuntimeProvider } from "../display/tool-renderer";
 import { createLibraryDocsToolDefinition } from "./tools/library-docs";
 import { createLibrarySearchToolDefinition } from "./tools/library-search";
 import { createWebFetchToolDefinition } from "./tools/web-fetch";
+import { createWebImageSearchToolDefinition } from "./tools/web-image-search";
 import { createWebSearchToolDefinition } from "./tools/web-search";
 
 export default function webTools(
@@ -12,6 +13,7 @@ export default function webTools(
 ) {
   const definitions = [
     createWebSearchToolDefinition(),
+    createWebImageSearchToolDefinition(),
     createWebFetchToolDefinition(),
     createLibrarySearchToolDefinition(),
     createLibraryDocsToolDefinition(),

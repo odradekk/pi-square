@@ -852,6 +852,652 @@ test(
   }),
 );
 
+// === P1: web_search recency ===
+
+const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const PNG_BYTES = new Uint8Array(Buffer.from(PNG_B64, "base64"));
+
+function svipSearchOk(results, extra = {}) {
+  return jsonResponse(200, { results, meta: { credits: 1 }, ...extra });
+}
+
+test(
+  "web_search recency posts to svip.jina.ai with tbs and maps snippet/date/engine",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      svipSearchOk([
+        { title: "Fresh 😀", url: "https://fresh.example/a", snippet: "Fresh snippet", date: "2026-01-02", engine: "google" },
+        { title: "Invalid", url: "javascript:alert(1)", snippet: "bad" },
+      ]),
+    );
+    try {
+      const result = await createWebSearchToolDefinition().execute("t", {
+        queries: ["rust traits"],
+        recency: "week",
+        sites: ["a.com", "b.com"],
+        language: "EN",
+        country: "us",
+      });
+      assert.equal(mock.calls.length, 1);
+      const call = mock.calls[0];
+      assert.equal(call.url, "https://svip.jina.ai/");
+      assert.equal(call.method, "POST");
+      assert.equal(call.headers["Authorization"], "Bearer test-key");
+      assert.equal(call.headers["X-Respond-With"], "no-content");
+      assert.deepEqual(JSON.parse(call.body), {
+        q: "(rust traits) (site:a.com OR site:b.com)",
+        num: 10,
+        tbs: "qdr:w",
+        gl: "US",
+        hl: "en",
+      });
+      assert.match(result.content[0].text, /\[1\] Fresh 😀\n    https:\/\/fresh\.example\/a\n    Fresh snippet\n    Date: 2026-01-02 · Source: google\n    \[q1#1\]/);
+      assert.equal(result.details.endpoint, "svip.jina.ai");
+      assert.equal(result.details.recency, "week");
+      assert.equal(result.details.results.length, 1);
+      assert.equal(result.details.results[0].description, "Fresh snippet");
+      assert.equal(result.details.results[0].date, "2026-01-02");
+      assert.equal(result.details.results[0].source, "google");
+      assert.equal(result.details.recencyFallback, undefined);
+      assert.equal("note" in result.details, false);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_search recency maps every tbs token",
+  withKey(async () => {
+    const expected = { day: "qdr:d", week: "qdr:w", month: "qdr:m", year: "qdr:y" };
+    for (const [recency, tbs] of Object.entries(expected)) {
+      const mock = installMockFetch(() => svipSearchOk([]));
+      try {
+        await createWebSearchToolDefinition().execute("t", { queries: ["q"], recency });
+        assert.equal(mock.calls.length, 1);
+        assert.equal(mock.calls[0].url, "https://svip.jina.ai/");
+        assert.equal(JSON.parse(mock.calls[0].body).tbs, tbs);
+      } finally {
+        mock.restore();
+      }
+    }
+  }),
+);
+
+test(
+  "web_search recency falls back to s.jina.ai on svip failures and marks the fallback",
+  withKey(async () => {
+    const failures = [
+      jsonResponse(404, { error: "nope" }),
+      jsonResponse(405, { error: "method" }),
+      jsonResponse(503, { error: "down" }),
+      jsonResponse(200, "not json"),
+      jsonResponse(200, { meta: {} }),
+    ];
+    for (const failure of failures) {
+      const mock = installMockFetch((url) => {
+        if (url.startsWith("https://svip.jina.ai/")) return failure;
+        return searchOk([{ title: "Fallback", url: "https://fallback.example/story", description: "Fallback desc" }]);
+      });
+      try {
+        const result = await createWebSearchToolDefinition().execute("t", {
+          queries: ["recency query"],
+          recency: "day",
+          sites: ["a.com"],
+        });
+        assert.equal(mock.calls.length, 2);
+        const legacy = mock.calls[1];
+        assert.equal(legacy.url, "https://s.jina.ai/?site=a.com");
+        assert.deepEqual(JSON.parse(legacy.body), { q: "recency query", num: 10 });
+        assert.equal(result.details.endpoint, "s.jina.ai");
+        assert.equal(result.details.recencyFallback, true);
+        assert.match(result.details.note, /did not apply the recency filter/);
+        assert.match(result.content[0].text, /\[1\] Fallback/);
+        assert.ok(result.content[0].text.endsWith("Note: Results from the fallback endpoint s.jina.ai did not apply the recency filter."));
+      } finally {
+        mock.restore();
+      }
+    }
+
+    const network = installMockFetch((url) => {
+      if (url.startsWith("https://svip.jina.ai/")) throw new TypeError("network down");
+      return searchOk([]);
+    });
+    try {
+      const result = await createWebSearchToolDefinition().execute("t", { queries: ["q"], recency: "month" });
+      assert.equal(result.details.recencyFallback, true);
+      assert.equal(result.details.endpoint, "s.jina.ai");
+    } finally {
+      network.restore();
+    }
+  }),
+);
+
+test(
+  "web_search recency does not fall back for 401, 403, 429, or caller cancellation",
+  withKey(async () => {
+    for (const status of [401, 403, 429]) {
+      const mock = installMockFetch(() => jsonResponse(status, { error: "denied" }));
+      try {
+        const result = await createWebSearchToolDefinition().execute("t", { queries: ["q"], recency: "day" });
+        assert.equal(mock.calls.length, 1, `HTTP ${status} must not fall back`);
+        assert.match(result.details.error, new RegExp(`HTTP ${status}`));
+      } finally {
+        mock.restore();
+      }
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+    const abortMock = installMockFetch(() => svipSearchOk([]));
+    try {
+      const result = await createWebSearchToolDefinition().execute("t", { queries: ["q"], recency: "day" }, controller.signal);
+      assert.match(result.content[0].text, /Search cancelled\./);
+      assert.ok(abortMock.calls.every((call) => call.url.startsWith("https://svip.jina.ai/")));
+    } finally {
+      abortMock.restore();
+    }
+  }),
+);
+
+test(
+  "web_search rejects recency with kind news and invalid recency before network",
+  withKey(async () => {
+    const mock = installMockFetch(() => svipSearchOk([]));
+    try {
+      const news = await createWebSearchToolDefinition().execute("t", { queries: ["q"], kind: "news", recency: "day" });
+      assert.match(news.content[0].text, /^Error:/);
+      assert.match(news.content[0].text, /recency is not supported with kind/);
+      const bogus = await createWebSearchToolDefinition().execute("t", { queries: ["q"], recency: "hour" });
+      assert.match(bogus.content[0].text, /^Error:/);
+      assert.match(bogus.content[0].text, /recency must be one of/);
+      assert.equal(mock.calls.length, 0);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+// === P1: web_fetch screenshot and pageshot ===
+
+function screenshotOk(data) {
+  return jsonResponse(200, { data });
+}
+
+test(
+  "web_fetch screenshot request headers, inline buffer priority, and attachment details",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      screenshotOk({
+        title: "Shot Page",
+        url: "https://example.com/shot",
+        screenshot: { type: "Buffer", data: [...PNG_BYTES] },
+        screenshotUrl: "https://93.184.216.34/signed.png",
+      }),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/shot"],
+        mode: "screenshot",
+      });
+      assert.equal(mock.calls.length, 1, "inline buffer must not trigger a download");
+      const call = mock.calls[0];
+      assert.equal(call.url, "https://r.jina.ai/");
+      assert.equal(call.method, "POST");
+      assert.equal(call.headers["Accept"], "application/json");
+      assert.equal(call.headers["Content-Type"], "application/json");
+      assert.equal(call.headers["Authorization"], "Bearer test-key");
+      assert.equal(call.headers["X-Respond-With"], "screenshot");
+      assert.equal(call.headers["X-Remove-Overlay"], "true");
+      assert.equal(call.headers["X-Timeout"], "30");
+      assert.deepEqual(JSON.parse(call.body), { url: "https://example.com/shot" });
+
+      assert.equal(result.content.length, 2);
+      assert.equal(result.content[0].type, "text");
+      assert.match(result.content[0].text, /## Shot Page\nURL: https:\/\/example\.com\/shot\nScreenshot: 1×1 \(image\/png\)/);
+      assert.ok(!result.content[0].text.includes(PNG_B64));
+      assert.equal(result.content[1].type, "image");
+      assert.equal(result.content[1].mimeType, "image/png");
+      assert.ok(result.content[1].data.length > 0);
+
+      assert.equal(result.details.captureMode, "screenshot");
+      assert.equal(result.details.imagesAttached, 1);
+      const page = result.details.pages[0];
+      assert.equal(page.screenshotMode, "screenshot");
+      assert.equal(page.imageAttached, true);
+      assert.equal(page.imageSource, "inline");
+      assert.equal(page.imageWidth, 1);
+      assert.equal(page.imageHeight, 1);
+      assert.equal(page.imageMimeType, "image/png");
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch pageshot prefers the pageshot inline buffer and labels the mode",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      screenshotOk({
+        title: "Long Page",
+        url: "https://example.com/long",
+        pageshot: { type: "Buffer", data: [...PNG_BYTES] },
+        pageshotUrl: "https://93.184.216.34/pageshot.png",
+        screenshotUrl: "https://93.184.216.34/screenshot.png",
+        screenshot: { type: "Buffer", data: [1, 2, 3] },
+      }),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/long"],
+        mode: "pageshot",
+      });
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].headers["X-Respond-With"], "pageshot");
+      assert.match(result.content[0].text, /Full-page screenshot: 1×1/);
+      assert.equal(result.details.captureMode, "pageshot");
+      assert.equal(result.details.pages[0].screenshotMode, "pageshot");
+      assert.equal(result.details.pages[0].imageSource, "inline");
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch screenshot downloads the signed URL anonymously when inline data is invalid",
+  withKey(async () => {
+    const mock = installMockFetch((url) => {
+      if (url === "https://r.jina.ai/") {
+        return screenshotOk({
+          title: "Shot",
+          url: "https://example.com/shot",
+          screenshot: { type: "Buffer", data: [1, 2, 3, 4] },
+          screenshotUrl: "https://93.184.216.34/signed.png",
+        });
+      }
+      return new Response(PNG_BYTES, { status: 200, headers: { "Content-Type": "image/png" } });
+    });
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/shot"],
+        mode: "screenshot",
+      });
+      assert.equal(mock.calls.length, 2);
+      const download = mock.calls[1];
+      assert.equal(download.url, "https://93.184.216.34/signed.png");
+      assert.equal(download.method, "GET");
+      assert.deepEqual(download.headers, { Accept: "image/*" });
+      assert.equal(download.headers.Authorization, undefined);
+      assert.equal(result.details.pages[0].imageSource, "url");
+      assert.equal(result.details.pages[0].imageAttached, true);
+      assert.equal(result.details.imagesAttached, 1);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch screenshot skips images for non-vision models with a note",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      screenshotOk({
+        title: "Shot",
+        url: "https://example.com/shot",
+        screenshotUrl: "https://93.184.216.34/signed.png",
+      }),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute(
+        "t",
+        { urls: ["https://example.com/shot"], mode: "screenshot" },
+        undefined,
+        undefined,
+        { model: { input: ["text"] } },
+      );
+      assert.equal(mock.calls.length, 1, "non-vision models skip the image download");
+      assert.equal(result.content.length, 1);
+      assert.equal(result.content[0].type, "text");
+      assert.match(result.content[0].text, /\[Current model does not support images\. The screenshot is omitted from this request\.\]/);
+      assert.equal(result.details.imagesAttached, 0);
+      assert.equal(result.details.pages[0].imageAttached, false);
+      assert.equal(result.details.pages[0].imageSource, "url");
+      assert.match(result.details.pages[0].note, /does not support images/);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch screenshot errors per page when no image or fallback content is available",
+  withKey(async () => {
+    const failing = installMockFetch(() => screenshotOk({ title: "Empty", url: "https://example.com/empty" }));
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/empty"],
+        mode: "screenshot",
+      });
+      assert.equal(result.details.failed, 1);
+      assert.equal(result.details.succeeded, 0);
+      assert.match(result.details.pages[0].error, /Screenshot was not returned/);
+      assert.match(result.content[0].text, /\[Failed: Screenshot was not returned\]/);
+    } finally {
+      failing.restore();
+    }
+
+    const degraded = installMockFetch(() => screenshotOk({ title: "Fallback", url: "https://example.com/degraded", content: LONG_BODY }));
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/degraded"],
+        mode: "screenshot",
+      });
+      assert.equal(result.details.succeeded, 1);
+      assert.match(result.content[0].text, /Screenshot: unavailable; returned page content instead\./);
+      assert.ok(result.content[0].text.includes(LONG_BODY));
+      assert.equal(result.details.pages[0].imageSource, "content");
+      assert.equal(result.details.pages[0].imageAttached, false);
+      assert.match(result.details.pages[0].note, /returned page content instead/);
+    } finally {
+      degraded.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch screenshot rejects more than two URLs and silently ignores content-only options",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      screenshotOk({
+        title: "Shot",
+        url: "https://example.com/shot",
+        screenshot: { type: "Buffer", data: [...PNG_BYTES] },
+      }),
+    );
+    try {
+      const tooMany = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://a.example", "https://b.example", "https://c.example"],
+        mode: "screenshot",
+      });
+      assert.match(tooMany.content[0].text, /^Error:/);
+      assert.match(tooMany.content[0].text, /at most 2 URLs/);
+      assert.equal(mock.calls.length, 0);
+
+      const ignored = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/shot"],
+        mode: "screenshot",
+        max_tokens: 500,
+        include_links: true,
+        describe_images: true,
+        strip_images: true,
+        target_selector: "main\n.bad",
+        remove_selector: " .ads ",
+        wait_for_selector: "#app",
+        retain_links: "bogus",
+        question: "ignored?",
+        passages: 5,
+        passage_size: 500,
+      });
+      assert.equal(ignored.details.succeeded, 1);
+      assert.equal(mock.calls.length, 1);
+      const headers = mock.calls[0].headers;
+      assert.equal(headers["X-Target-Selector"], undefined);
+      assert.equal(headers["X-Remove-Selector"], undefined);
+      assert.equal(headers["X-Wait-For-Selector"], undefined);
+      assert.equal(headers["X-Retain-Links"], undefined);
+      assert.equal(headers["X-Retain-Images"], undefined);
+      assert.equal(headers["X-With-Links-Summary"], undefined);
+      assert.equal(headers["X-With-Generated-Alt"], undefined);
+      assert.deepEqual(JSON.parse(mock.calls[0].body), { url: "https://example.com/shot" });
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch screenshot sends X-No-Cache only when no_cache is true",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      screenshotOk({ title: "Shot", url: "https://example.com/shot", screenshot: { type: "Buffer", data: [...PNG_BYTES] } }),
+    );
+    try {
+      await createWebFetchToolDefinition().execute("t", { urls: ["https://example.com/shot"], mode: "screenshot" });
+      assert.equal(mock.calls[0].headers["X-No-Cache"], undefined);
+      await createWebFetchToolDefinition().execute("t", { urls: ["https://example.com/shot"], mode: "screenshot", no_cache: true });
+      assert.equal(mock.calls[1].headers["X-No-Cache"], "true");
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+// === P1: web_fetch question extraction ===
+
+function questionOk(results, meta = { reranker: "x", credits: 1, tokens: 10 }) {
+  return jsonResponse(200, { results, meta });
+}
+
+test(
+  "web_fetch question posts to svip.jina.ai and returns the ranked excerpt",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      questionOk([
+        { title: "Doc Page", url: "https://example.com/doc", snippet: "Relevant answer text", rerank_score: 0.87, snippet_source: "content" },
+        { title: "Second", url: "https://example.com/doc", snippet: "Second passage", rerank_score: 0.5, snippet_source: "content" },
+      ]),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/doc"],
+        question: "  What is X?  ",
+        passages: 2,
+        passage_size: 150,
+      });
+      assert.equal(mock.calls.length, 1, "question success must not hit the reader endpoint");
+      const call = mock.calls[0];
+      assert.equal(call.url, "https://svip.jina.ai/");
+      assert.equal(call.method, "POST");
+      assert.equal(call.headers["Authorization"], "Bearer test-key");
+      assert.equal(call.headers["Accept"], "application/json");
+      assert.equal(call.headers["Content-Type"], "application/json");
+      assert.deepEqual(JSON.parse(call.body), {
+        q: "What is X?",
+        url: "https://example.com/doc",
+        topk: 2,
+        chunk_size: 150,
+        deep_timeout: 20000,
+      });
+      const text = result.content[0].text;
+      assert.match(text, /^## Doc Page\nURL: https:\/\/example\.com\/doc\nQuestion: What is X\?\nPassages: 2\n\nRelevant answer text\n\nSecond passage$/);
+      const page = result.details.pages[0];
+      assert.equal(page.snippetSource, "content");
+      assert.equal(page.rerankScore, 0.87);
+      assert.equal(page.passages, 2);
+      assert.equal(result.details.snippetSource, "content");
+      assert.equal(result.details.rerankScore, 0.87);
+      assert.equal(result.details.passages, 2);
+      assert.equal(result.details.succeeded, 1);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch question falls back to full page fetch when rerank_score or snippet is missing",
+  withKey(async () => {
+    const incompleteResponses = [
+      { results: [{ title: "Doc", snippet: "Excerpt prime", snippet_source: "content" }], meta: { unranked_reason: "rate_limited" } },
+      { results: [{ title: "Doc", snippet: "   ", rerank_score: 0.5 }], meta: {} },
+    ];
+    for (const payload of incompleteResponses) {
+      const mock = installMockFetch((url) => {
+        if (url === "https://svip.jina.ai/") return jsonResponse(200, payload);
+        return readerOk({ title: "Full Page", url: "https://example.com/doc", content: LONG_BODY });
+      });
+      try {
+        const result = await createWebFetchToolDefinition().execute("t", {
+          urls: ["https://example.com/doc"],
+          question: "What is X?",
+        });
+        assert.equal(mock.calls.length, 2);
+        assert.equal(mock.calls[1].url, "https://r.jina.ai/");
+        assert.deepEqual(JSON.parse(mock.calls[1].body), { url: "https://example.com/doc" });
+        const text = result.content[0].text;
+        assert.match(text, /Question: What is X\?/);
+        assert.match(text, /Snippet source: full_content/);
+        assert.match(text, /Note: Question extraction returned no ranked excerpt/);
+        if (payload.meta.unranked_reason) {
+          assert.match(text, /rate_limited/);
+        }
+        assert.ok(text.includes(LONG_BODY));
+        const page = result.details.pages[0];
+        assert.equal(page.snippetSource, "full_content");
+        assert.match(page.note, /returned the full page content instead/);
+        assert.equal(page.rerankScore, undefined);
+        assert.equal(result.details.snippetSource, "full_content");
+      } finally {
+        mock.restore();
+      }
+    }
+  }),
+);
+
+test(
+  "web_fetch question falls back on 404, 405, 5xx, non-JSON, and network errors",
+  withKey(async () => {
+    const failures = [
+      jsonResponse(404, { error: "nope" }),
+      jsonResponse(405, { error: "method" }),
+      jsonResponse(503, { error: "down" }),
+      jsonResponse(200, "not json"),
+    ];
+    for (const failure of failures) {
+      const mock = installMockFetch((url) => {
+        if (url === "https://svip.jina.ai/") return failure;
+        return readerOk({ title: "Full", url: "https://example.com/doc", content: LONG_BODY });
+      });
+      try {
+        const result = await createWebFetchToolDefinition().execute("t", {
+          urls: ["https://example.com/doc"],
+          question: "q?",
+          mode: "full",
+        });
+        assert.equal(mock.calls.length, 2);
+        assert.equal(result.details.succeeded, 1);
+        assert.equal(result.details.pages[0].snippetSource, "full_content");
+      } finally {
+        mock.restore();
+      }
+    }
+
+    const network = installMockFetch((url) => {
+      if (url === "https://svip.jina.ai/") throw new TypeError("fetch failed");
+      return readerOk({ title: "Full", url: "https://example.com/doc", content: LONG_BODY });
+    });
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", { urls: ["https://example.com/doc"], question: "q?" });
+      assert.equal(result.details.pages[0].snippetSource, "full_content");
+    } finally {
+      network.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch question does not fall back for 401, 403, or caller cancellation",
+  withKey(async () => {
+    for (const status of [401, 403]) {
+      const mock = installMockFetch(() => jsonResponse(status, { error: "denied" }));
+      try {
+        const result = await createWebFetchToolDefinition().execute("t", {
+          urls: ["https://example.com/doc"],
+          question: "q?",
+        });
+        assert.equal(mock.calls.length, 1, `HTTP ${status} must not fall back`);
+        assert.match(result.content[0].text, /Jina 401|Jina 403/);
+        assert.equal(result.details.failed, 1);
+      } finally {
+        mock.restore();
+      }
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+    const abortMock = installMockFetch(() => readerOk({ url: "https://example.com/doc", content: LONG_BODY }));
+    try {
+      const result = await createWebFetchToolDefinition().execute(
+        "t",
+        { urls: ["https://example.com/doc"], question: "q?" },
+        controller.signal,
+      );
+      assert.match(result.content[0].text, /Request cancelled\./);
+      assert.ok(abortMock.calls.every((call) => !call.url.startsWith("https://r.jina.ai/")));
+    } finally {
+      abortMock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch ignores question in screenshot mode and ignores passages without a question",
+  withKey(async () => {
+    const mock = installMockFetch((url, _init, _index, record) => {
+      if (record.headers["X-Respond-With"] === "screenshot") {
+        return screenshotOk({
+          title: "Shot",
+          url: "https://example.com/shot",
+          screenshot: { type: "Buffer", data: [...PNG_BYTES] },
+        });
+      }
+      return readerOk({ title: "Doc", url: "https://example.com/doc", content: LONG_BODY });
+    });
+    try {
+      const shot = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/shot"],
+        mode: "screenshot",
+        question: "ignored?",
+      });
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].headers["X-Respond-With"], "screenshot");
+      assert.equal(shot.details.succeeded, 1);
+
+      const plain = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/doc"],
+        passages: 5,
+        passage_size: 500,
+      });
+      assert.equal(mock.calls.length, 2);
+      assert.equal(mock.calls[1].url, "https://r.jina.ai/");
+      assert.deepEqual(JSON.parse(mock.calls[1].body), { url: "https://example.com/doc" });
+      assert.equal(plain.details.pages[0].snippetSource, undefined);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch rejects questions longer than 500 characters before network",
+  withKey(async () => {
+    const mock = installMockFetch(() => readerOk({ url: "https://example.com/doc", content: LONG_BODY }));
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/doc"],
+        question: "q".repeat(501),
+      });
+      assert.match(result.content[0].text, /^Error:/);
+      assert.match(result.content[0].text, /question must be at most 500 characters/);
+      assert.equal(mock.calls.length, 0);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
 // === Run ===
 
 let failed = 0;

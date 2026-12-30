@@ -2,6 +2,7 @@
 
 export const JINA_URL = "https://s.jina.ai/";
 export const JINA_READER_URL = "https://r.jina.ai/";
+export const JINA_SVIP_URL = "https://svip.jina.ai/";
 
 export const CONTEXT7_API_BASE = "https://context7.com/api/v2";
 
@@ -18,10 +19,42 @@ export const RRF_K = 60;
 export const WEB_SEARCH_KINDS = ["web", "news"] as const;
 export type WebSearchKind = typeof WEB_SEARCH_KINDS[number];
 
+
+export const WEB_SEARCH_RECENCIES = ["day", "week", "month", "year"] as const;
+export type WebSearchRecency = typeof WEB_SEARCH_RECENCIES[number];
+export const WEB_SEARCH_RECENCY_TBS: Readonly<Record<WebSearchRecency, string>> = Object.freeze({
+  day: "qdr:d",
+  week: "qdr:w",
+  month: "qdr:m",
+  year: "qdr:y",
+});
+export const WEB_SEARCH_SVIP_TIMEOUT = 30;
+
+// === Image search tool defaults and bounds ===
+
+export const DEFAULT_WEB_IMAGE_SEARCH_LIMIT = 8;
+export const MIN_WEB_IMAGE_SEARCH_LIMIT = 1;
+export const MAX_WEB_IMAGE_SEARCH_LIMIT = 10;
+export const MAX_WEB_IMAGE_SEARCH_FOCUS = 2;
+export const MAX_WEB_IMAGE_SEARCH_SHEETS = 2;
+export const WEB_IMAGE_SEARCH_TIMEOUT = 40;
+export const WEB_IMAGE_SEARCH_LEGACY_TIMEOUT = 30;
 // === Web fetch tool defaults and bounds ===
 
-export const WEB_FETCH_MODES = ["readable", "full"] as const;
+export const WEB_FETCH_MODES = ["readable", "full", "screenshot", "pageshot"] as const;
 export type WebFetchMode = typeof WEB_FETCH_MODES[number];
+export type WebFetchContentMode = "readable" | "full";
+export type WebFetchScreenshotMode = "screenshot" | "pageshot";
+export const WEB_FETCH_MAX_SCREENSHOT_URLS = 2;
+export const WEB_FETCH_SCREENSHOT_TIMEOUT = 40;
+export const WEB_FETCH_QUESTION_TIMEOUT = 25;
+export const WEB_FETCH_QUESTION_MAX_LENGTH = 500;
+export const DEFAULT_WEB_FETCH_PASSAGES = 1;
+export const MIN_WEB_FETCH_PASSAGES = 1;
+export const MAX_WEB_FETCH_PASSAGES = 5;
+export const DEFAULT_WEB_FETCH_PASSAGE_SIZE = 100;
+export const MIN_WEB_FETCH_PASSAGE_SIZE = 50;
+export const MAX_WEB_FETCH_PASSAGE_SIZE = 500;
 
 export const DEFAULT_WEB_FETCH_MODE: WebFetchMode = "readable";
 export const DEFAULT_WEB_FETCH_MAX_TOKENS = 12_000;
@@ -83,6 +116,14 @@ export interface WebSearchDetails {
   totalAfterDedup?: number;
   /** Structured render copy of the merged results (success path only). */
   results?: WebSearchResultDetail[];
+  /** Effective provider endpoint; `s.jina.ai` also marks a recency fallback. */
+  endpoint?: "svip.jina.ai" | "s.jina.ai";
+  /** Recency token (`day`, `week`, `month`, `year`) requested for this search. */
+  recency?: string;
+  /** True when a recency-filtered request fell back to `s.jina.ai`. */
+  recencyFallback?: boolean;
+  /** Bounded note stating a degraded provider path. */
+  note?: string;
   error?: string;
 }
 
@@ -129,6 +170,19 @@ export interface WebFetchDisplayPage {
   end: number;
   /** Start offset of the Markdown body within `content` (success pages only). */
   bodyStart?: number;
+  /** Question excerpt provenance when the page came from a question request. */
+  snippetSource?: "content" | "full_content";
+  rerankScore?: number;
+  passages?: number;
+  /** Bounded fallback or non-vision note attached to this page. */
+  note?: string;
+  /** Screenshot capture mode for `screenshot` and `pageshot` fetches. */
+  screenshotMode?: WebFetchScreenshotMode;
+  imageWidth?: number;
+  imageHeight?: number;
+  imageMimeType?: string;
+  imageAttached?: boolean;
+  imageSource?: "inline" | "url" | "content";
 }
 
 export interface WebFetchDetails {
@@ -142,6 +196,48 @@ export interface WebFetchDetails {
   /** Number of pages that carried a provider warning (completed batch only). */
   warningCount?: number;
   phase: "fetching" | "done";
+  /** Screenshot capture mode for the whole batch when it ran in one. */
+  captureMode?: WebFetchScreenshotMode;
+  /** Number of screenshot image blocks attached for the model. */
+  imagesAttached?: number;
+  /** Question excerpt provenance of the first question-extracted page. */
+  snippetSource?: "content" | "full_content";
+  rerankScore?: number;
+  passages?: number;
+  error?: string;
+}
+
+// === Web image search ===
+
+export interface WebImageSearchResultDetail {
+  index: number;
+  title: string;
+  imageUrl: string;
+  pageUrl: string;
+  host: string;
+  width?: number;
+  height?: number;
+  source?: string;
+  engine?: string;
+  /** Set when a requested sheet did not supply this result's tile. */
+  tileProblem?: string;
+}
+
+export interface WebImageSearchDetails {
+  query: string;
+  limit: number;
+  phase: "searching" | "done";
+  endpoint?: "svip.jina.ai" | "s.jina.ai";
+  results?: WebImageSearchResultDetail[];
+  count?: number;
+  sheets?: number;
+  focusImages?: number;
+  imagesAttached?: number;
+  omitted?: number;
+  returnUrls?: boolean;
+  recency?: string;
+  recencyFallback?: boolean;
+  note?: string;
   error?: string;
 }
 

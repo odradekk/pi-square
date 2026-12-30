@@ -11,7 +11,8 @@ const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   bash: ["command", "timeout"],
   pwsh: ["command", "cwd", "timeoutMs"],
   ssh: ["operation", "profile", "target", "label", "session", "command", "prompt", "cursor", "waitMs", "newline"],
-  web_search: ["queries", "sites", "language", "country", "limit", "no_cache", "kind"],
+  web_search: ["queries", "sites", "language", "country", "limit", "no_cache", "kind", "recency"],
+  web_image_search: ["query", "limit", "recency", "focus", "language", "country", "return_urls"],
   web_fetch: [
     "urls",
     "mode",
@@ -24,6 +25,9 @@ const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
     "wait_for_selector",
     "retain_links",
     "strip_images",
+    "question",
+    "passages",
+    "passage_size",
   ],
   library_search: ["libraryName", "query", "mode", "limit"],
   library_docs: ["libraryId", "query", "mode", "kind", "max_tokens"],
@@ -35,7 +39,7 @@ const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
 
 const TARGET_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   bash: ["command"], pwsh: ["command"],
-  ssh: ["operation"], web_search: ["queries"], web_fetch: ["urls"], library_search: ["libraryName"],
+  ssh: ["operation"], web_search: ["queries"], web_image_search: ["query"], web_fetch: ["urls"], library_search: ["libraryName"],
   library_docs: ["libraryId"], replace: ["path"], insert: ["path"],
   ask: [], todo: ["action"],
 });
@@ -249,6 +253,7 @@ export function decorateInternalTool<T extends ToolDefinition<any, any, any>>(
   const adapter = definition.name === "bash" || definition.name === "pwsh"
     ? createExecutionAdapter(definition.name, base)
     : definition.name === "web_search"
+        || definition.name === "web_image_search"
         || definition.name === "web_fetch"
         || definition.name === "library_search"
         || definition.name === "library_docs"

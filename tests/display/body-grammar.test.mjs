@@ -362,4 +362,45 @@ for (const [label, theme] of themes) {
   runtime.dispose();
 }
 
+// -------------------------------------------------- image search body grammar
+{
+  const runtime = newRuntime();
+  const imageSearch = decorateInternalTool(stub("web_image_search"), () => runtime);
+  const result = {
+    content: [
+      { type: "text", text: "[1] Needle.png\n    image: https://images.example.test/needle.png" },
+      { type: "image", data: "aGVsbG8=", mimeType: "image/png" },
+    ],
+    details: {
+      query: "needle",
+      limit: 8,
+      phase: "done",
+      count: 1,
+      sheets: 1,
+      imagesAttached: 1,
+      results: [{
+        index: 1,
+        title: "Needle.png",
+        imageUrl: "https://images.example.test/needle.png",
+        pageUrl: "https://example.test/needle",
+        host: "example.test",
+        width: 640,
+        height: 480,
+      }],
+    },
+  };
+  const frozen = structuredClone(result);
+  Object.freeze(result);
+  Object.freeze(result.content);
+  Object.freeze(result.details);
+  const collapsed = imageSearch.renderResult(result, { expanded: false, isPartial: false }, plainTheme, makeCtx({ query: "needle" }));
+  const collapsedLines = collapsed.render(80);
+  assert.equal(collapsedLines.length, 1, "collapsed image search entry is exactly one row");
+  assert.match(stripVTControlCharacters(collapsedLines.join("\n")), /1 image · 1 sheet/);
+  const expanded = imageSearch.renderResult(result, { expanded: true, isPartial: false }, plainTheme, makeCtx({ query: "needle" }));
+  assert.ok(!stripVTControlCharacters(expanded.render(100).join("\n")).includes("aGVsbG8="), "image payload is never rendered");
+  assert.deepEqual(result, frozen, "image search rendering never mutates the model-facing result");
+  runtime.dispose();
+}
+
 console.log("display body grammar tests: OK");

@@ -27,7 +27,7 @@ function sshOutputText(text: string): string {
 
 // ── Web tool helpers ──────────────────────────────────────────────
 
-const WEB_TOOLS = new Set(["web_search", "web_fetch", "library_search", "library_docs"]);
+const WEB_TOOLS = new Set(["web_search", "web_image_search", "web_fetch", "library_search", "library_docs"]);
 
 /**
  * Strip the scheme (`https://`, `http://`) from a URL and elide the middle
@@ -99,19 +99,54 @@ function webRecordItems(name: string, details: UnknownRecord, expanded: boolean)
       };
     });
   }
+  if (name === "web_image_search") {
+    return asArray(details.results).map((value, index) => {
+      const item = asRecord(value);
+      const imageUrl = stringOf(item.imageUrl) ?? "";
+      const pageUrl = stringOf(item.pageUrl) ?? "";
+      const host = stringOf(item.host) ?? urlHost(pageUrl || imageUrl);
+      const parts: string[] = [];
+      if (host) parts.push(host);
+      const width = typeof item.width === "number" ? item.width : undefined;
+      const height = typeof item.height === "number" ? item.height : undefined;
+      if (width !== undefined && height !== undefined) parts.push(`${width}×${height}`);
+      if (imageUrl) parts.push(`image ${displayUrl(imageUrl)}`);
+      const source = stringOf(item.source) ?? stringOf(item.engine);
+      if (source) parts.push(source);
+      const tileProblem = stringOf(item.tileProblem);
+      if (tileProblem) parts.push(tileProblem);
+      return {
+        title: `${index + 1}  ${stringOf(item.title) ?? host ?? "Untitled"}`,
+        body: parts.join(" · "),
+        bodyTone: "muted" as DisplayTone,
+      };
+    });
+  }
   if (name === "web_fetch") {
     return asArray(details.pages).map((value, index) => {
       const page = asRecord(value);
       const url = stringOf(page.url) ?? "";
       const title = stringOf(page.title) ?? urlHost(url) ?? "Untitled";
       const parts: string[] = [displayUrl(url)];
-      const lines = typeof page.lines === "number" ? page.lines : undefined;
-      const tokens = typeof page.tokens === "number" ? page.tokens : undefined;
-      if (lines !== undefined) parts.push(`${lines} lines`);
-      if (tokens !== undefined) parts.push(`${tokens} tokens`);
-      const publishedTime = stringOf(page.publishedTime);
-      if (publishedTime) parts.push(`published ${publishedTime}`);
       const error = stringOf(page.error);
+      const screenshotMode = stringOf(page.screenshotMode);
+      if (screenshotMode) {
+        parts.push(screenshotMode);
+        const width = typeof page.imageWidth === "number" ? page.imageWidth : undefined;
+        const height = typeof page.imageHeight === "number" ? page.imageHeight : undefined;
+        if (width !== undefined && height !== undefined) parts.push(`${width}×${height}`);
+        if (!error) parts.push(page.imageAttached === true ? "image attached" : "no image attached");
+      } else {
+        const lines = typeof page.lines === "number" ? page.lines : undefined;
+        const tokens = typeof page.tokens === "number" ? page.tokens : undefined;
+        if (lines !== undefined) parts.push(`${lines} lines`);
+        if (tokens !== undefined) parts.push(`${tokens} tokens`);
+        const publishedTime = stringOf(page.publishedTime);
+        if (publishedTime) parts.push(`published ${publishedTime}`);
+      }
+      const snippetSource = stringOf(page.snippetSource);
+      if (snippetSource === "content") parts.push("excerpt");
+      else if (snippetSource === "full_content") parts.push("full page");
       return {
         title: `${index + 1}  ${error ? "Not fetched" : title}`,
         body: parts.join(" · "),
@@ -184,10 +219,25 @@ function webSummary(name: string, details: UnknownRecord, args: UnknownRecord): 
     if (failed > 0) row += ` \u00b7 ${failed} ${plural(failed, "query", "queries")} failed`;
     return row;
   }
+  if (name === "web_image_search") {
+    const results = typeof details.count === "number" ? details.count : asArray(details.results).length;
+    if (results === 0) return "No images";
+    let row = plural(results, "image");
+    const sheets = typeof details.sheets === "number" ? details.sheets : 0;
+    if (sheets > 0) row += ` · ${plural(sheets, "sheet")}`;
+    const omitted = typeof details.omitted === "number" ? details.omitted : 0;
+    if (omitted > 0) row += ` · ${omitted} omitted`;
+    return row;
+  }
   if (name === "web_fetch") {
     const pages = asArray(details.pages);
     const succeeded = pages.filter((p) => !stringOf(asRecord(p).error)).length;
     const total = pages.length;
+    if (details.captureMode) {
+      if (total === 0 || succeeded === 0) return "No page captured";
+      if (succeeded < total) return `${succeeded} of ${total} pages captured`;
+      return total === 1 ? "1 page captured" : `${total} pages captured`;
+    }
     if (succeeded === 0) return "No page fetched";
     if (succeeded < total) return `${succeeded} of ${total} pages fetched`;
     return total === 1 ? "1 page fetched" : `${total} pages fetched`;
@@ -241,6 +291,15 @@ function webOptionRow(name: string, args: UnknownRecord): string | undefined {
     if (typeof args.country === "string") parts.push(`country ${args.country}`);
     if (args.no_cache === true) parts.push("cache bypassed");
     if (typeof args.kind === "string" && args.kind !== "web") parts.push(`kind ${args.kind}`);
+    if (typeof args.recency === "string") parts.push(`recency ${args.recency}`);
+  } else if (name === "web_image_search") {
+    if (typeof args.limit === "number") parts.push(`limit ${args.limit}`);
+    if (typeof args.recency === "string") parts.push(`recency ${args.recency}`);
+    if (typeof args.language === "string") parts.push(`lang ${args.language}`);
+    if (typeof args.country === "string") parts.push(`country ${args.country}`);
+    const focus = asArray(args.focus);
+    if (focus.length > 0) parts.push(`focus ${focus.join(", ")}`);
+    if (args.return_urls === true) parts.push("return_urls");
   } else if (name === "web_fetch") {
     if (typeof args.mode === "string" && args.mode !== "readable") parts.push(`mode ${args.mode}`);
     if (typeof args.max_tokens === "number") parts.push(`max ${args.max_tokens} tokens`);
@@ -250,6 +309,12 @@ function webOptionRow(name: string, args: UnknownRecord): string | undefined {
     if (typeof args.wait_for_selector === "string") parts.push(`wait ${args.wait_for_selector}`);
     if (typeof args.retain_links === "string") parts.push(`retain_links ${args.retain_links}`);
     if (args.strip_images === true) parts.push("strip_images");
+    if (typeof args.question === "string" && args.question.trim()) {
+      const questionText = stringOf(args.question) ?? "";
+      parts.push(`question ${questionText.length > 80 ? `${questionText.slice(0, 77)}...` : questionText}`);
+      if (typeof args.passages === "number") parts.push(`passages ${args.passages}`);
+      if (typeof args.passage_size === "number") parts.push(`passage_size ${args.passage_size}`);
+    }
   } else if (name === "library_search") {
     if (typeof args.mode === "string" && args.mode !== "quality") parts.push(`mode ${args.mode}`);
     if (typeof args.limit === "number") parts.push(`limit ${args.limit}`);
@@ -266,7 +331,7 @@ function webOptionRow(name: string, args: UnknownRecord): string | undefined {
 function webErrorSentence(name: string, text: string, details: UnknownRecord): string {
   const errorCode = stringOf(details.errorCode);
   const error = stringOf(details.error);
-  const jina = name === "web_search" || name === "web_fetch";
+  const jina = name === "web_search" || name === "web_image_search" || name === "web_fetch";
   const missingKey = jina
     ? /no.*jina.*key|key.*not.*configured|missing.*key/i.test(text)
     : /no.*context7.*key|key.*not.*configured|missing.*key/i.test(text);
@@ -391,6 +456,21 @@ function webDescribeResult(
         expandedExtras.push({ title: "Descriptions", blocks: [{ kind: "records", items: descriptions }] });
       }
     }
+    // Web image search: attached-image summary and degraded-path notes
+    if (name === "web_image_search") {
+      const returnUrls = details.returnUrls === true || args.return_urls === true;
+      if (!returnUrls) {
+        const attached = typeof details.imagesAttached === "number" ? details.imagesAttached : 0;
+        expandedExtras.push({
+          title: "Images",
+          blocks: [{ kind: "text", text: `${attached} ${attached === 1 ? "image" : "images"} attached for the model`, tone: "muted" }],
+        });
+      }
+      const note = stringOf(details.note);
+      if (note) {
+        expandedExtras.push({ title: "Notes", blocks: [{ kind: "text", text: note, tone: "muted" }] });
+      }
+    }
     // Web fetch: sanitized content per page
     if (name === "web_fetch") {
       const warnings: DisplayRecordItem[] = [];
@@ -402,6 +482,24 @@ function webDescribeResult(
       }
       if (warnings.length > 0) {
         expandedExtras.push({ title: "Warnings", blocks: [{ kind: "records", items: warnings }] });
+      }
+      if (details.captureMode) {
+        const attached = typeof details.imagesAttached === "number"
+          ? details.imagesAttached
+          : asArray(details.pages).filter((value) => asRecord(value).imageAttached === true).length;
+        const captured = asArray(details.pages).filter((value) => !stringOf(asRecord(value).error)).length;
+        const summaryText = `${attached} ${attached === 1 ? "screenshot" : "screenshots"} attached for the model${attached < captured ? ` (${captured - attached} not attached)` : ""}`;
+        expandedExtras.push({ title: "Screenshots", blocks: [{ kind: "text", text: summaryText, tone: "muted" }] });
+      }
+      const notes: DisplayRecordItem[] = [];
+      for (const value of asArray(details.pages)) {
+        const p = asRecord(value);
+        const note = stringOf(p.note);
+        if (!note) continue;
+        notes.push({ title: urlHost(stringOf(p.url) ?? ""), body: note, bodyTone: "muted" as DisplayTone });
+      }
+      if (notes.length > 0) {
+        expandedExtras.push({ title: "Notes", blocks: [{ kind: "records", items: notes }] });
       }
       const pages: DisplayRecordItem[] = [];
       for (const value of asArray(details.pages)) {

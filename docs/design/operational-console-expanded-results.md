@@ -88,5 +88,5 @@ The existing smoke test must continue to verify production registration for ever
 - `docs/design/operational-console-expanded-results.md` — this architecture and policy document.
 - `docs/design/expanded-result-filesystem.md` — `read`, `ls`, `edit`, `write`.
 - `docs/design/expanded-result-execution.md` — `bash`, `pwsh`.
-- `docs/design/expanded-result-remote.md` — `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`.
+- `docs/design/expanded-result-remote.md` — `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`.
 - `docs/design/expanded-result-workflow-agent.md` — `todo`, `ask`, `time`.
