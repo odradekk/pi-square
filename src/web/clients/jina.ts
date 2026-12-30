@@ -1,4 +1,10 @@
 import { fetchJson } from "../shared/http";
+import {
+  MAX_PROVIDER_DATE_CODE_POINTS,
+  MAX_PROVIDER_SOURCE_CODE_POINTS,
+  MAX_PROVIDER_WARNING_CODE_POINTS,
+  normalizeProviderMetadata,
+} from "../shared/render";
 import { JINA_READER_URL, JINA_URL, type WebFetchRetainLinks, type WebSearchKind } from "../types";
 
 // === Search ===
@@ -73,9 +79,9 @@ export async function searchJina(params: SearchJinaParams): Promise<JinaSearchEn
   return entries
     .filter((entry: any) => isValidHttpUrl(entry?.url))
     .map((entry: any) => {
-      const rawDate = entry.date ?? entry.publishedTime;
-      const date = typeof rawDate === "string" && rawDate.trim() ? rawDate.trim() : undefined;
-      const source = typeof entry.source === "string" && entry.source.trim() ? entry.source.trim() : undefined;
+      const date = normalizeProviderMetadata(entry.date, MAX_PROVIDER_DATE_CODE_POINTS)
+        ?? normalizeProviderMetadata(entry.publishedTime, MAX_PROVIDER_DATE_CODE_POINTS);
+      const source = normalizeProviderMetadata(entry.source, MAX_PROVIDER_SOURCE_CODE_POINTS);
       const normalized: JinaSearchEntry = {
         title: typeof entry.title === "string" ? entry.title : "",
         url: entry.url,
@@ -238,10 +244,8 @@ export async function fetchJinaPage(
   });
   const payload = data?.data ?? data ?? {};
 
-  const warning = typeof payload.warning === "string" && payload.warning.trim() ? payload.warning.trim() : undefined;
-  const publishedTime = typeof payload.publishedTime === "string" && payload.publishedTime.trim()
-    ? payload.publishedTime.trim()
-    : undefined;
+  const warning = normalizeProviderMetadata(payload.warning, MAX_PROVIDER_WARNING_CODE_POINTS);
+  const publishedTime = normalizeProviderMetadata(payload.publishedTime, MAX_PROVIDER_DATE_CODE_POINTS);
 
   const page: JinaPageContent = {
     title: typeof payload.title === "string" ? payload.title : "",

@@ -105,13 +105,15 @@ inputs are normalized to comma-separated lists and sent as the
 `X-Target-Selector`, `X-Remove-Selector`, and `X-Wait-For-Selector` headers.
 `retain_links` sends `X-Retain-Links` only when set, and `strip_images: true`
 sends `X-Retain-Images: none` and cannot be combined with `describe_images`.
-Selectors containing newlines or control characters are rejected before any
-request.
+Top-level comma lists are normalized without splitting commas inside quotes or
+brackets. Selectors containing newlines, control characters, or non-Latin-1
+code points are rejected before any request.
 
-Reader `publishedTime` renders as `Published:` in the page metadata and as a
-muted `published` value in the record body. A reader `warning` is collapsed to
-one line, capped at 300 characters, rendered as `Warning:` before the page
-body, listed in the expanded `Warnings` section, and raises the `warning`
+Reader `publishedTime` is normalized to one sanitized line capped at 80 code
+points, renders as `Published:` in the page metadata, and appears as a muted
+`published` value in the record body. A reader `warning` is normalized to one
+sanitized line capped at 300 code points, rendered as `Warning:` before the
+page body, listed in the expanded `Warnings` section, and raises the `warning`
 qualifier.
 
 ## Acceptance criteria

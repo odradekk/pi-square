@@ -50,6 +50,27 @@ export function sanitizeTerminalText(value: string): string {
     .replace(/\r\n?/g, "\n");
 }
 
+export const MAX_PROVIDER_DATE_CODE_POINTS = 80;
+export const MAX_PROVIDER_SOURCE_CODE_POINTS = 120;
+export const MAX_PROVIDER_WARNING_CODE_POINTS = 300;
+
+/**
+ * Normalizes untrusted provider metadata into one printable line: control
+ * characters become spaces, whitespace collapses, and text is truncated by
+ * Unicode code point so surrogate pairs stay intact. Returns undefined when
+ * nothing printable remains.
+ */
+export function normalizeProviderMetadata(value: unknown, maxCodePoints: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const singleLine = value
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!singleLine) return undefined;
+  const points = Array.from(singleLine);
+  return points.length > maxCodePoints ? points.slice(0, maxCodePoints).join("") : singleLine;
+}
+
 function markdownFenceCandidate(line: string): string {
   let candidate = line;
   while (/^ {0,3}> ?/.test(candidate)) candidate = candidate.replace(/^ {0,3}> ?/, "");

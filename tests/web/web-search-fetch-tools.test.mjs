@@ -507,6 +507,10 @@ test(
       assert.equal(result.details.pages[0].retried, true);
       assert.equal(mock.calls.length, 2);
       for (const call of mock.calls) {
+        assert.equal(call.url, "https://r.jina.ai/");
+        assert.equal(call.method, "POST");
+        assert.equal(call.headers["Content-Type"], "application/json");
+        assert.deepEqual(JSON.parse(String(call.body)), { url: "https://example.com/thin" });
         assert.equal(call.headers["X-Target-Selector"], "main");
         assert.equal(call.headers["X-Remove-Selector"], ".ads");
         assert.equal(call.headers["X-Wait-For-Selector"], "#app");
@@ -622,6 +626,226 @@ test(
       assert.deepEqual(JSON.parse(mock.calls[1].body), { q: "q", num: 10, type: "news" });
       assert.equal(mock.calls[1].url, "https://s.jina.ai/");
       assert.match(createWebSearchToolDefinition().description, /5×/);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch issues separate POST requests for distinct hash routes",
+  withKey(async () => {
+    const urls = ["https://example.com/app/#/routeA", "https://example.com/app/#/routeB"];
+    const mock = installMockFetch((_url, init) => {
+      const targetUrl = JSON.parse(String(init?.body)).url;
+      return readerOk({ title: targetUrl.includes("routeA") ? "Route A" : "Route B", url: targetUrl, content: LONG_BODY });
+    });
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", { urls });
+      assert.deepEqual(result.details.urls, urls);
+      assert.equal(mock.calls.length, 2);
+      assert.deepEqual(mock.calls.map((call) => JSON.parse(String(call.body)).url), urls);
+      assert.equal(result.details.succeeded, 2);
+    } finally {
+      mock.restore();
+    }
+
+    const emptyHashMock = installMockFetch(() => readerOk({ title: "Empty", url: "https://example.com/app/", content: LONG_BODY }));
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/app/", "https://example.com/app/#"],
+      });
+      assert.equal(emptyHashMock.calls.length, 1);
+      assert.deepEqual(result.details.urls, ["https://example.com/app/"]);
+    } finally {
+      emptyHashMock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch preserves commas inside quoted and parenthesized selectors",
+  withKey(async () => {
+    const mock = installMockFetch(() => readerOk({ url: "https://example.com/page", content: LONG_BODY }));
+    try {
+      await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/page"],
+        target_selector: ' [data-label="a,b"] , :is(.x, .y), main ',
+        remove_selector: "[data-label='c,d'], .ads",
+        wait_for_selector: '[data-label="e\\",f"], #app',
+      });
+      const headers = mock.calls[0].headers;
+      assert.equal(headers["X-Target-Selector"], '[data-label="a,b"], :is(.x, .y), main');
+      assert.equal(headers["X-Remove-Selector"], "[data-label='c,d'], .ads");
+      assert.equal(headers["X-Wait-For-Selector"], '[data-label="e\\",f"], #app');
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch rejects non-Latin-1 selector text before any request or retry",
+  withKey(async () => {
+    const mock = installMockFetch(() => readerOk({ url: "https://example.com/page", content: LONG_BODY }));
+    try {
+      for (const field of ["target_selector", "remove_selector", "wait_for_selector"]) {
+        const result = await createWebFetchToolDefinition().execute("t", {
+          urls: ["https://example.com/page"],
+          [field]: '[data-label="中文"]',
+        });
+        assert.match(result.content[0].text, /^Error:/);
+        assert.match(result.content[0].text, /Latin-1/);
+      }
+      assert.equal(mock.calls.length, 0);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch rejects selectors longer than 500 characters before network",
+  withKey(async () => {
+    const mock = installMockFetch(() => readerOk({ url: "https://example.com/page", content: LONG_BODY }));
+    try {
+      const rejected = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/page"],
+        wait_for_selector: "a".repeat(501),
+      });
+      assert.match(rejected.content[0].text, /^Error:/);
+      assert.match(rejected.content[0].text, /at most 500 characters/);
+      assert.equal(mock.calls.length, 0);
+
+      const accepted = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/page"],
+        wait_for_selector: "a".repeat(500),
+      });
+      assert.equal(accepted.details.succeeded, 1);
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].headers["X-Wait-For-Selector"], "a".repeat(500));
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch allows strip_images false with describe_images true",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      readerOk({
+        url: "https://example.com/page",
+        content: LONG_BODY,
+        images: [{ alt: "Logo", url: "https://images.example/logo.png" }],
+      }),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/page"],
+        describe_images: true,
+        strip_images: false,
+      });
+      assert.equal(result.details.succeeded, 1);
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].headers["X-With-Generated-Alt"], "true");
+      assert.equal(mock.calls[0].headers["X-With-Images-Summary"], "true");
+      assert.equal(mock.calls[0].headers["X-Retain-Images"], undefined);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch sanitizes and bounds published times and warnings by code point",
+  withKey(async () => {
+    const emojiWarning = `${"a".repeat(298)}😀😀tail`;
+    const rawPublished = `2024-05-06\nT00:00:00Z\x07${"z".repeat(100)}`;
+    const mock = installMockFetch(() =>
+      readerOk({
+        title: "Meta",
+        url: "https://example.com/meta",
+        content: LONG_BODY,
+        publishedTime: rawPublished,
+        warning: `\x01${emojiWarning}`,
+      }),
+    );
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", { urls: ["https://example.com/meta"] });
+      const text = result.content[0].text;
+      const publishedLine = text.split("\n").find((line) => line.startsWith("Published: "));
+      assert.ok(publishedLine, "model text includes the Published line");
+      const published = publishedLine.slice("Published: ".length);
+      assert.ok(!/[\r\n\0-\x1f\x7f-\x9f]/.test(published));
+      assert.equal(Array.from(published).length, 80);
+      assert.ok(published.startsWith("2024-05-06 T00:00:00Z "));
+      assert.equal(result.details.pages[0].publishedTime, published);
+      const warningLine = text.split("\n").find((line) => line.startsWith("Warning: "));
+      assert.ok(warningLine, "model text includes the Warning line");
+      const warning = warningLine.slice("Warning: ".length);
+      assert.ok(!/[\r\n\0-\x1f\x7f-\x9f]/.test(warning));
+      assert.equal(Array.from(warning).length, 300);
+      assert.equal(warning, "a".repeat(298) + "😀😀");
+      assert.equal(result.details.pages[0].warning, warning);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_search normalizes and bounds dates and sources and falls back from invalid dates",
+  withKey(async () => {
+    const rawDate = ` \n2024-03-04\x07 ${"d".repeat(100)}`;
+    const rawSource = `Source\nName\x01 ${"s".repeat(200)}`;
+    const mock = installMockFetch(() => searchOk([
+      { title: "Sanitized", url: "https://sanitized.example/a", description: "d", date: rawDate, source: rawSource },
+      { title: "Blank", url: "https://blank.example/b", description: "d", date: "   \n", publishedTime: "2023-07-08" },
+      { title: "NonString", url: "https://nonstring.example/c", description: "d", date: 123, publishedTime: "2023-09-10" },
+    ]));
+    try {
+      const result = await createWebSearchToolDefinition().execute("t", { queries: ["metadata"] });
+      const text = result.content[0].text;
+      const first = result.details.results[0];
+      assert.equal(Array.from(first.date).length, 80);
+      assert.ok(first.date.startsWith("2024-03-04 "));
+      assert.ok(!/[\r\n\0-\x1f\x7f-\x9f]/.test(first.date));
+      assert.equal(Array.from(first.source).length, 120);
+      assert.ok(first.source.startsWith("Source Name "));
+      assert.ok(!/[\r\n\0-\x1f\x7f-\x9f]/.test(first.source));
+      assert.ok(text.includes(`Date: ${first.date} · Source: ${first.source}`));
+      assert.equal(result.details.results[1].date, "2023-07-08");
+      assert.equal(result.details.results[2].date, "2023-09-10");
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "web_search merge fills missing date and source from a later query hit",
+  withKey(async () => {
+    const mock = installMockFetch((_url, init) => {
+      const { q } = JSON.parse(String(init.body));
+      if (q === "first") {
+        return searchOk([{ title: "Shared", url: "https://shared.example/story", description: "First" }]);
+      }
+      return searchOk([{
+        title: "Shared",
+        url: "https://shared.example/story",
+        description: "Second description",
+        date: "2024-06-07",
+        source: "Later Source",
+      }]);
+    });
+    try {
+      const result = await createWebSearchToolDefinition().execute("t", { queries: ["first", "second"] });
+      assert.equal(result.details.results.length, 1);
+      assert.equal(result.details.results[0].date, "2024-06-07");
+      assert.equal(result.details.results[0].source, "Later Source");
+      assert.equal(result.details.results[0].provenance, "[q1#1, q2#1]");
+      assert.match(result.content[0].text, /Date: 2024-06-07 · Source: Later Source/);
     } finally {
       mock.restore();
     }

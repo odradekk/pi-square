@@ -4,7 +4,12 @@ import { Type } from "typebox";
 import { getServiceKey } from "../shared/auth";
 import { errorMessage, isAbortError } from "../shared/errors";
 import { searchJina, type JinaSearchEntry } from "../clients/jina";
-import { normalizeUrl } from "../shared/render";
+import {
+  MAX_PROVIDER_DATE_CODE_POINTS,
+  MAX_PROVIDER_SOURCE_CODE_POINTS,
+  normalizeProviderMetadata,
+  normalizeUrl,
+} from "../shared/render";
 import {
   DEFAULT_WEB_SEARCH_LIMIT,
   MAX_WEB_SEARCH_LIMIT,
@@ -297,8 +302,10 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
           lines.push(`    ${r.url}`);
           if (r.description) lines.push(`    ${r.description}`);
           const meta: string[] = [];
-          if (r.date) meta.push(`Date: ${r.date}`);
-          if (r.source) meta.push(`Source: ${r.source}`);
+          const date = normalizeProviderMetadata(r.date, MAX_PROVIDER_DATE_CODE_POINTS);
+          const source = normalizeProviderMetadata(r.source, MAX_PROVIDER_SOURCE_CODE_POINTS);
+          if (date) meta.push(`Date: ${date}`);
+          if (source) meta.push(`Source: ${source}`);
           if (meta.length > 0) lines.push(`    ${meta.join(" · ")}`);
           lines.push(`    ${formatProvenance(r.matches, queries)}`);
           lines.push("");

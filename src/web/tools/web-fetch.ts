@@ -5,6 +5,9 @@ import { getServiceKey } from "../shared/auth";
 import { HttpError, errorMessage, isAbortError } from "../shared/errors";
 import { fetchJinaPage, isValidHttpUrl, type FetchJinaOptions, type JinaPageContent } from "../clients/jina";
 import {
+  MAX_PROVIDER_DATE_CODE_POINTS,
+  MAX_PROVIDER_WARNING_CODE_POINTS,
+  normalizeProviderMetadata,
   normalizeUrl,
   shortenUrl,
 } from "../shared/render";
@@ -35,6 +38,16 @@ function clampInteger(value: unknown, fallback: number, minimum: number, maximum
   return Math.max(minimum, Math.min(maximum, Math.floor(parsed)));
 }
 
+function webFetchDedupeKey(rawUrl: string): string {
+  const normalized = normalizeUrl(rawUrl);
+  try {
+    const { hash } = new URL(rawUrl);
+    return hash ? `${normalized}${hash}` : normalized;
+  } catch {
+    return normalized;
+  }
+}
+
 function shouldRetryError(error: unknown): boolean {
   if (error instanceof HttpError) {
     return error.status === 408 || (error.status >= 500 && error.status <= 599);
@@ -56,13 +69,51 @@ function formatTokenUsage(usage: JinaPageContent["tokenUsage"]): string | undefi
   return undefined;
 }
 
-const MAX_WARNING_LENGTH = 300;
 const MAX_SELECTOR_LENGTH = 500;
 const SELECTOR_CONTROL_PATTERN = /[\r\n\0-\x1f\x7f]/;
+const NON_LATIN1_PATTERN = /[^\x00-\xff]/;
 
 function formatPageWarning(warning: string): string {
-  const singleLine = warning.replace(/\s+/g, " ").trim();
-  return singleLine.length > MAX_WARNING_LENGTH ? singleLine.slice(0, MAX_WARNING_LENGTH) : singleLine;
+  return normalizeProviderMetadata(warning, MAX_PROVIDER_WARNING_CODE_POINTS) ?? "";
+}
+
+function splitTopLevelSelectors(value: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: "\"" | "'" | null = null;
+  let escaped = false;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  for (const char of value) {
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      current += char;
+      if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "\"" || char === "'") {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === "(") parenDepth += 1;
+    else if (char === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (char === "[") bracketDepth += 1;
+    else if (char === "]" && bracketDepth > 0) bracketDepth -= 1;
+    if (char === "," && parenDepth === 0 && bracketDepth === 0) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  parts.push(current);
+  return parts;
 }
 
 interface SelectorNormalization {
@@ -74,7 +125,8 @@ function normalizeSelector(value: unknown, field: string): SelectorNormalization
   if (value === undefined || value === null) return {};
   if (typeof value !== "string") return { error: `${field} must be a string` };
   if (SELECTOR_CONTROL_PATTERN.test(value)) return { error: `${field} must not contain newlines or control characters` };
-  const normalized = value.split(",").map((part) => part.trim()).filter(Boolean).join(", ");
+  if (NON_LATIN1_PATTERN.test(value)) return { error: `${field} must contain only Latin-1 characters` };
+  const normalized = splitTopLevelSelectors(value).map((part) => part.trim()).filter(Boolean).join(", ");
   if (!normalized) return { error: `${field} must contain at least one selector` };
   if (normalized.length > MAX_SELECTOR_LENGTH) return { error: `${field} must be at most ${MAX_SELECTOR_LENGTH} characters` };
   return { value: normalized };
@@ -202,9 +254,9 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
       const urls: string[] = [];
       const seen = new Set<string>();
       for (const raw of rawUrls) {
-        const norm = normalizeUrl(raw);
-        if (!seen.has(norm)) {
-          seen.add(norm);
+        const dedupeKey = webFetchDedupeKey(raw);
+        if (!seen.has(dedupeKey)) {
+          seen.add(dedupeKey);
           urls.push(raw);
         }
       }
@@ -334,9 +386,11 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
             if (page.finalUrl && page.finalUrl !== outcome.url) displayPage.finalUrl = page.finalUrl;
             if (tokens !== undefined) displayPage.tokens = tokens;
             if (usage) displayPage.usage = usage;
-            if (page.publishedTime) displayPage.publishedTime = page.publishedTime;
-            if (page.warning) {
-              displayPage.warning = formatPageWarning(page.warning);
+            const publishedTime = normalizeProviderMetadata(page.publishedTime, MAX_PROVIDER_DATE_CODE_POINTS);
+            if (publishedTime) displayPage.publishedTime = publishedTime;
+            const warning = page.warning ? formatPageWarning(page.warning) : undefined;
+            if (warning) {
+              displayPage.warning = warning;
               warningCount += 1;
             }
             pages.push(displayPage);
@@ -442,10 +496,12 @@ function serializePage(url: string, page: JinaPageContent, params: any): { text:
   if (page.description) {
     lines.push(`Description: ${page.description}`);
   }
-  if (page.publishedTime) lines.push(`Published: ${page.publishedTime}`);
+  const publishedTime = normalizeProviderMetadata(page.publishedTime, MAX_PROVIDER_DATE_CODE_POINTS);
+  if (publishedTime) lines.push(`Published: ${publishedTime}`);
   const usage = formatTokenUsage(page.tokenUsage);
   if (usage) lines.push(`Usage: ${usage}`);
-  if (page.warning) lines.push(`Warning: ${formatPageWarning(page.warning)}`);
+  const warning = page.warning ? formatPageWarning(page.warning) : undefined;
+  if (warning) lines.push(`Warning: ${warning}`);
   lines.push("");
   // The body (page content plus optional links/images sections) begins right
   // after the metadata header and its trailing blank line.

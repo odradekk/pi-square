@@ -70,6 +70,8 @@ try {
     assert.equal(tool?.parameters?.anyOf, undefined, `${name} parameters must not use top-level anyOf`);
     assert.equal(tool?.parameters?.oneOf, undefined, `${name} parameters must not use top-level oneOf`);
   }
+  assert.deepEqual(tools.get("web_search")?.parameters?.properties?.kind?.enum, ["web", "news"]);
+  assert.deepEqual(tools.get("web_fetch")?.parameters?.properties?.retain_links?.enum, ["all", "text", "none"]);
   const sshTool = tools.get("ssh");
   assert.equal(sshTool.parameters.type, "object");
   assert.equal(sshTool.parameters.anyOf, undefined);
