@@ -10,8 +10,6 @@ const pack = packs[0];
 const allowedRoots = new Set(["src", "subagents", "themes"]);
 const allowedFiles = new Set([
   "CHANGELOG.md",
-  "docs/adr/0013-context-memory.md",
-  "docs/context-memory.md",
   "LICENSE",
   "README.md",
   "THIRD_PARTY_NOTICES.md",
