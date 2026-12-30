@@ -103,14 +103,12 @@ export const RUNNING_PULSE_PERIOD_MS = 1_600;
 
 export type DisplayFamily =
   | "filesystem"
-  | "search"
   | "execution"
   | "remote"
   | "workflow";
 
 export const DISPLAY_FAMILIES: readonly DisplayFamily[] = [
   "filesystem",
-  "search",
   "execution",
   "remote",
   "workflow",
@@ -294,22 +292,6 @@ export interface DisplayPathItem {
   readonly tone?: DisplayTone;
 }
 
-/** Character offsets for emphasized text within the excerpt (0-indexed). */
-export interface DisplayHighlightRange {
-  readonly start: number;
-  readonly end: number;
-}
-
-export interface DisplayMatchItem {
-  readonly path: string;
-  readonly line?: number;
-  readonly excerpt?: string;
-  readonly meta?: string;
-  readonly tone?: DisplayTone;
-  /** Emphasized ranges within `excerpt`, used for matched-text highlighting. */
-  readonly highlights?: readonly DisplayHighlightRange[];
-}
-
 export interface DisplayActivityItem {
   readonly tool: string;
   readonly summary: string;
@@ -323,7 +305,6 @@ export type DisplaySectionBlock =
   | { readonly kind: "list"; readonly items: readonly DisplayListItem[] }
   | { readonly kind: "records"; readonly items: readonly DisplayRecordItem[] }
   | { readonly kind: "paths"; readonly items: readonly DisplayPathItem[] }
-  | { readonly kind: "matches"; readonly items: readonly DisplayMatchItem[] }
   | { readonly kind: "activity"; readonly items: readonly DisplayActivityItem[] }
   | { readonly kind: "diff"; readonly diff: DisplayDiffDescription };
 

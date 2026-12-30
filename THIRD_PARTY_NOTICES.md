@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This extension vendors a hash-anchored editing implementation and exact SSH and related native runtime dependencies. It vendors no prebuilt executables: the retired `rg` and `fd` binaries were removed in 11.0, and local search now uses Pi's own built-in tools.
+This extension vendors a hash-anchored editing implementation and exact SSH and related native runtime dependencies. It vendors no prebuilt executables and ships no text-search or file-discovery tool or display override: the retired `rg` and `fd` binaries were removed in 11.0, and Pi's built-in `grep` and `find` tools remain Pi-owned.
 
 ## Included Software
 
@@ -40,6 +40,6 @@ This extension vendors a hash-anchored editing implementation and exact SSH and 
 
 ## Notes
 
-- This package ships no vendored executable. Text search and file discovery use Pi's built-in `grep` and `find` tools, which resolve their own ripgrep and fd executables from Pi's tools directory, `PATH`, or a GitHub release download, outside this package's control.
+- This package ships no vendored executable and no text-search or file-discovery tool or display override. Pi's own built-in `grep` and `find` tools, when enabled by the user through Pi configuration, resolve their own ripgrep and fd executables from Pi's tools directory, `PATH`, or a GitHub release download, outside this package's control.
 - ssh2 and its transitive packages are installed by npm with lockfile integrity metadata. The SSH wrapper always supplies a pinned-fingerprint `hostVerifier`, disables agent forwarding, keeps remote output in bounded memory, and creates no SSH cache, log, socket, or artifact.
 - The hash-anchored editing module's `diff`, `file-type`, and `xxhash-wasm` dependencies are portable JavaScript/WASM installed by npm with lockfile integrity metadata. The retained dormant vendor entry is unregistered. Enabled pi-square anchored editing stores its SQLite snapshot and served-hash records under the initiating session's directory at `<sessionDir>/anchored-edit/hash-store.sqlite` (workspace-keyed temp fallback for non-persisted sessions), partitioned by owner; the undo-free, owner-aware schema contains no revert history, and Git ignores these files.

@@ -1,7 +1,7 @@
 # Filesystem Expanded Results
 
-Scope: `read`, `ls`, `edit`, `write`, `find`
-Parent tools: all six.
+Scope: `read`, `ls`, `edit`, `write`
+Parent tools: all four.
 Primary family contract: paths first, authoritative content second, projected state always labeled.
 
 ## Shared filesystem grammar
@@ -79,21 +79,6 @@ Rules:
 - Projected previews remain workspace-bounded, UTF-8 text, regular-file, 1 MB-capped, TOCTOU-checked, and non-authoritative.
 - Binary preview refusal is explicit as `binary`, not a control-character dump.
 - A final result should never say `projected preview unavailable` as though the write itself failed.
-
-## find
-
-Expanded sections:
-
-- `ERROR` when present.
-- `QUERY`: pattern, root/path, type, and depth filters supplied by args.
-- `RESULTS`: bounded path hierarchy or records with directory/file markers.
-- `PAGING`: returned, limit, remaining, and truncation metadata.
-
-Rules:
-
-- Results remain in Pi result order.
-- Paths are not read or stat'ed again by display.
-- Empty results are an explicit `No matching paths` state, not a blank body.
 
 ## Filesystem regression cases
 

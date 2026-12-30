@@ -4,6 +4,11 @@ status: accepted
 
 # Retire Subagents
 
+> Note: [ADR-0020](0020-retire-grep-find-display.md) retires the `search`
+> family together with pi-square's `grep` and `find` display overrides, so the
+> five-family count recorded below is four families. The Subagents retirement
+> decision and the rest of this record remain in force.
+
 pi-square retires the Subagents feature completely because its maintenance
 surface no longer justifies keeping a persistent delegated-execution stack and
 its many rendering surfaces inside the extension. The feature spanned four

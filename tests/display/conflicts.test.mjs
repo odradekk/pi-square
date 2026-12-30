@@ -12,7 +12,7 @@ const KNOWN_MARKER = Symbol.for("pi-tool-display.api.v1");
 const OWN = { path: "/package/src/index.ts", source: "@odradekk/pi-square", scope: "user", origin: "package" };
 const BUILTIN = { path: "<builtin>", source: "built-in", scope: "temporary", origin: "top-level" };
 const EXTERNAL = { path: "/other/extension.ts", source: "other", scope: "user", origin: "top-level" };
-const BUILTINS = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+const BUILTINS = ["read", "ls", "edit", "write", "bash"];
 const PROBES = ["web_search", "todo"];
 
 function createHarness(options = {}) {
@@ -93,7 +93,7 @@ try {
     await emit(harness, "session_start", context(cwd, harness.statuses));
     assert.equal(harness.diagnostics.length, 1);
     assert.match(harness.diagnostics[0], /edit, write/);
-    assert.doesNotMatch(harness.diagnostics[0], /read|grep|find|ls|bash/);
+    assert.doesNotMatch(harness.diagnostics[0], /read|ls|bash/);
     assert.match(harness.statuses.at(-1).value, /ownership conflict/);
     await emit(harness, "session_shutdown", context(cwd, harness.statuses));
     assert.deepEqual(harness.diagnostics, []);
@@ -117,7 +117,7 @@ try {
     await emit(harness, "session_start", context(cwd, harness.statuses));
     assert.equal(harness.definitions.has("read"), false);
     assert.equal(harness.definitions.has("bash"), false);
-    assert.deepEqual([...harness.definitions.keys()].sort(), ["edit", "find", "grep", "ls", "write"]);
+    assert.deepEqual([...harness.definitions.keys()].sort(), ["edit", "ls", "write"]);
     assert.match(harness.diagnostics[0], /settings invalid; read\/bash display overrides blocked/);
     harness.runtime.dispose();
     rmSync(join(agentDir, "settings.json"), { force: true });

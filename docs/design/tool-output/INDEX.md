@@ -29,7 +29,7 @@ and the removal of family icons are defined once in
 
 ### C1 — Sentence case titles
 
-The title uses sentence case: `Read`, `Edit`, `Text search`.
+The title uses sentence case: `Read`, `Edit`, `Web search`.
 Uppercase is reserved for section labels (`CONTENT`, `ACTIVITY`), so a title
 and a section label can never be confused.
 
@@ -58,7 +58,7 @@ A collapsed entry is exactly one row: the state marker, the title, the
 target, an inline muted outcome summary (or a one-sentence failure message),
 the qualifier badges, and the elapsed duration. The summary states the
 outcome in counts and sizes, for example `60 lines · 2.1 KB` or
-`12 matches in 5 files`. There is no separate summary row, and raw payload
+`2 directories · 4 files`. There is no separate summary row, and raw payload
 belongs to the expanded body. A running or queued entry is also one row and
 never streams a live tail into the collapsed view.
 
@@ -118,13 +118,13 @@ removes the majority of the individual defects that the tool documents list.
 
 | Pattern | Tools affected | Typical fix |
 |---|---|---|
-| Uppercase built-in titles and absolute paths | `read`, `ls`, `edit`, `write`, `find`, `grep` | C1 and C2 |
-| Collapsed body dumps the model-facing payload | `read`, `write`, `grep`, `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh` | C4 one-row collapsed entry; the payload moves to the expanded body |
-| Expanded body adds only a section that repeats the header | `read`, `ls`, `write`, `find`, `grep`, and the whole remote family | Remove `QUERY`, `FILE`, `TARGET`, `DIRECTORY`, `REQUEST`, and `SUMMARY` |
+| Uppercase built-in titles and absolute paths | `read`, `ls`, `edit`, `write` | C1 and C2 |
+| Collapsed body dumps the model-facing payload | `read`, `write`, `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh` | C4 one-row collapsed entry; the payload moves to the expanded body |
+| Expanded body adds only a section that repeats the header | `read`, `ls`, `write`, and the whole remote family | Remove `QUERY`, `FILE`, `TARGET`, `DIRECTORY`, `REQUEST`, and `SUMMARY` |
 | Key-value metadata rows and coded fields | every family | State the same facts in the inline summary |
 | A failure body is rendered twice | `pwsh`, `ssh` | Render the error stream once |
 | Raw platform or provider text as the failure message | every family | C6 one sentence, raw text in the expanded `ERROR` section |
-| Empty result presented as a fake list entry | `ls`, `find`, `grep` | A muted state row and no section |
+| Empty result presented as a fake list entry | `ls` | A muted state row and no section |
 | Truncation without the `truncated` badge | `read`, `write`, `bash` | C7 |
 | Raw timestamps and full hashes | `library_search` | Relative time and short SHA |
 
@@ -140,8 +140,6 @@ removes the majority of the individual defects that the tool documents list.
 | 2 | `ls` | filesystem | [ls.md](ls.md) | Designed |
 | 3 | `edit` | filesystem | [edit.md](edit.md) | Designed |
 | 4 | `write` | filesystem | [write.md](write.md) | Designed |
-| 5 | `find` | filesystem | [find.md](find.md) | Designed |
-| 6 | `grep` | search | [grep.md](grep.md) | Designed |
 | 9 | `bash` | execution | [bash.md](bash.md) | Designed |
 | 10 | `pwsh` | execution | [pwsh.md](pwsh.md) | Designed (Linux-host evidence; Windows run required) |
 | 11 | `web_search` | remote | [web-search.md](web-search.md) | Designed |

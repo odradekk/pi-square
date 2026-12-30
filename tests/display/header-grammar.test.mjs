@@ -8,8 +8,6 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
-  createFindToolDefinition,
-  createGrepToolDefinition,
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -87,8 +85,6 @@ const BUILTIN_FACTORIES = {
   ls: createLsToolDefinition,
   edit: createEditToolDefinition,
   write: createWriteToolDefinition,
-  find: createFindToolDefinition,
-  grep: createGrepToolDefinition,
   bash: createBashToolDefinition,
 };
 
@@ -100,8 +96,6 @@ const EXPECTED_TITLES = {
   replace: "Replace",
   insert: "Insert",
   write: "Write",
-  find: "Find",
-  grep: "Grep",
   bash: "Bash",
   pwsh: "PowerShell",
   web_search: "Web search",
@@ -224,10 +218,10 @@ const EXPECTED_TITLES = {
   // follows after exactly one space.
   for (const width of [40, 64, 80, 99, 100, 120]) {
     const fitted = fitHeaderRow(
-      { marker: "●", title: "Grep", target: "TODO" },
+      { marker: "●", title: "Read", target: "TODO" },
       width,
     );
-    assert.equal(fitted.title, "Grep", `natural title at ${width}`);
+    assert.equal(fitted.title, "Read", `natural title at ${width}`);
     assert.equal(fitted.target, "TODO", `target survives at ${width}`);
   }
 
@@ -235,14 +229,14 @@ const EXPECTED_TITLES = {
   // at every tier, whatever the title length.
   const headerAt = (width, title) => stripVTControlCharacters(
     new OperationalDisplayComponent(
-      { version: 1, tool: "grep", family: "search", lifecycle: "running", title, target: "TODO" },
+      { version: 1, tool: "read", family: "filesystem", lifecycle: "running", title, target: "TODO" },
       DEFAULT_DISPLAY_POLICY,
       plainTheme,
       { expanded: false },
     ).render(width)[0],
   );
   for (const width of [39, 64, 80, 99, 100, 120]) {
-    for (const title of ["Grep", "Text search", "Structural search"]) {
+    for (const title of ["Read", "Long title", "Structural preview"]) {
       const header = headerAt(width, title);
       assert.ok(
         header.startsWith(`● ${title} TODO`),
@@ -420,12 +414,12 @@ const EXPECTED_TITLES = {
 {
   const description = {
     version: 1,
-    tool: "grep",
-    family: "search",
+    tool: "read",
+    family: "filesystem",
     lifecycle: "completed",
-    title: "Grep",
-    target: "needle",
-    rows: [{ text: "3 matches" }],
+    title: "Read",
+    target: "src/example.ts",
+    rows: [{ text: "3 files" }],
     truncated: true,
   };
   const lines = new OperationalDisplayComponent(description, DEFAULT_DISPLAY_POLICY, plainTheme, { expanded: false }).render(80);

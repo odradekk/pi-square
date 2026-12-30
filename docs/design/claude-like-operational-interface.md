@@ -143,9 +143,8 @@ Icons are semantic, monochrome, and width-tested:
 
 | Family or operation | Icon |
 |---|---:|
-| Filesystem read/list/find | `▪` |
+| Filesystem read/list | `▪` |
 | Filesystem write/edit | `▣` |
-| Search | `⌕` |
 | Bash | `$ ❯` |
 | PowerShell | `PS ❯` |
 | Remote | `⌬` |

@@ -32,7 +32,7 @@ Expanded:
 │        selected=One document per tool
 │
 │      Which families are in scope?
-│        selected=filesystem, search
+│        selected=filesystem, remote
 └─       both families first
 ```
 
@@ -101,7 +101,7 @@ row with the `note:` label.
 │    Which document layout should the redesign use?
 │      One document per tool
 │    Which families are in scope?
-│      filesystem, search
+│      filesystem, remote
 │      note: both families first
 └─   2 answered
 ```

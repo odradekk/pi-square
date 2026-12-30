@@ -26,7 +26,7 @@ const ctxFor = (cwd, sessionDir = join(cwd, ".test-session")) => ({
 });
 
 const BUILTIN = { path: "<builtin>", source: "built-in", scope: "temporary", origin: "top-level" };
-const BUILTINS = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+const BUILTINS = ["read", "ls", "edit", "write", "bash"];
 // The ownership check identifies this extension through its own probe tools.
 const PROBES = ["web_search", "todo"];
 

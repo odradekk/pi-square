@@ -43,7 +43,6 @@ const suites = [
   "display/adapter-bridge.test.mjs",
   "display/write-previews.test.mjs",
   "display/path-list.test.mjs",
-  "display/text-search.test.mjs",
   "display/shell-execution.test.mjs",
   "display/web-search-fetch.test.mjs",
   "display/library-search-docs.test.mjs",

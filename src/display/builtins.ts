@@ -3,8 +3,6 @@ import {
   SettingsManager,
   createBashToolDefinition,
   createEditToolDefinition,
-  createFindToolDefinition,
-  createGrepToolDefinition,
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -29,12 +27,12 @@ import type { DisplayController } from "./index";
 import { inspectWritePreview } from "./file-preview";
 import { getCatalogEntry } from "./catalog";
 import { decorateToolDefinition, type DisplayRuntimeProvider, type InternalToolDisplayAdapter } from "./tool-renderer";
-import { codeSection, formatBytes, formatDisplayPath, matchesSection, pathsSection, sections } from "./adapter-utils";
+import { codeSection, formatBytes, formatDisplayPath, pathsSection, sections } from "./adapter-utils";
 import { sanitizeDisplayLine, truncateCodePoints } from "./sanitize";
-import type { DisplayDescriptionV1, DisplayMatchItem, DisplayMetadataEntry, DisplayPathItem, DisplayRow, OperationalLifecycle } from "./types";
+import type { DisplayDescriptionV1, DisplayMetadataEntry, DisplayPathItem, DisplayRow, OperationalLifecycle } from "./types";
 import { DEFAULT_DISPLAY_POLICY } from "./types";
 
-const BUILTIN_NAMES = ["read", "grep", "find", "ls", "edit", "write", "bash"] as const;
+const BUILTIN_NAMES = ["read", "ls", "edit", "write", "bash"] as const;
 const NON_SHELL_NAMES = BUILTIN_NAMES.filter((name) => name !== "bash");
 const OWN_SOURCE_PROBES = ["web_search", "todo"];
 const KNOWN_PI_TOOL_DISPLAY_SYMBOL = Symbol.for("pi-tool-display.api.v1");
@@ -72,9 +70,9 @@ function builtinTitle(name: BuiltinName): string {
 }
 
 /**
- * Header target for a built-in: the command for bash, the pattern for find
- * and grep, then the path. Path targets follow C2 (workspace-relative, `~`
- * for home) and are elided in the middle by the header.
+ * Header target for a built-in: the command for bash, otherwise the path.
+ * Path targets follow C2 (workspace-relative, `~` for home) and are elided
+ * in the middle by the header.
  */
 function builtinTarget(
   name: BuiltinName,
@@ -84,10 +82,6 @@ function builtinTarget(
 ): Pick<DisplayDescriptionV1, "target" | "targetKind"> {
   const command = stringValue(args.command);
   if (command) return { target: command };
-  if (name === "find" || name === "grep") {
-    const pattern = stringValue(args.pattern);
-    if (pattern) return { target: pattern };
-  }
   const path = stringValue(args.path);
   if (!path) return {};
   const displayPath = formatDisplayPath(path, cwd);
@@ -114,9 +108,9 @@ function builtinTarget(
 }
 
 function callDescription(name: BuiltinName, args: Record<string, unknown>, cwd: string, executionStarted: boolean): DisplayDescriptionV1 {
-  // grep and bash carry no key=value metadata; the header target already
-  // shows the pattern or command. Other builtins keep offset/limit.
-  const metadata = (name === "grep" || name === "bash") ? [] : [
+  // Bash carries no key=value metadata; the header target already shows the
+  // command. Other builtins keep offset/limit/timeout.
+  const metadata = name === "bash" ? [] : [
     numberMetadata("offset", args.offset),
     numberMetadata("limit", args.limit),
     numberMetadata("timeout", args.timeout),
@@ -126,7 +120,7 @@ function callDescription(name: BuiltinName, args: Record<string, unknown>, cwd: 
   return {
     version: 1,
     tool: name,
-    family: name === "bash" ? "execution" : name === "grep" ? "search" : "filesystem",
+    family: name === "bash" ? "execution" : "filesystem",
     lifecycle: executionStarted ? "running" : "queued",
     title: builtinTitle(name),
     ...builtinTarget(name, args, cwd),
@@ -136,7 +130,7 @@ function callDescription(name: BuiltinName, args: Record<string, unknown>, cwd: 
 }
 
 /**
- * Detect path kind from a raw ls/find entry: a trailing `/` marks a directory.
+ * Detect path kind from a raw ls entry: a trailing `/` marks a directory.
  */
 function pathKindFromEntry(entry: string): DisplayPathItem["kind"] {
   return entry.endsWith("/") ? "directory" : "file";
@@ -147,36 +141,6 @@ function pathItemsFromText(text: string): DisplayPathItem[] {
     path: entry,
     kind: pathKindFromEntry(entry),
   }));
-}
-
-/**
- * Parse standard grep output lines (`path:line:text`) into structured match items.
- * Highlights the first occurrence of the search pattern within each excerpt.
- */
-function grepMatchItems(text: string, pattern: string | undefined): DisplayMatchItem[] {
-  return text.split("\n").filter(Boolean).flatMap((line) => {
-    const firstColon = line.indexOf(":");
-    if (firstColon === -1) return [{ path: line }];
-    const path = line.slice(0, firstColon);
-    const rest = line.slice(firstColon + 1);
-    const secondColon = rest.indexOf(":");
-    if (secondColon === -1) return [{ path, excerpt: rest }];
-    const lineNum = Number(rest.slice(0, secondColon));
-    const excerpt = rest.slice(secondColon + 1);
-    // Emphasis: find the first occurrence of the pattern in the excerpt.
-    const highlights = pattern && excerpt
-      ? (() => {
-        const idx = excerpt.indexOf(pattern);
-        return idx >= 0 ? [{ start: idx, end: idx + pattern.length }] : undefined;
-      })()
-      : undefined;
-    return [{
-      path,
-      ...(Number.isFinite(lineNum) ? { line: lineNum } : {}),
-      excerpt,
-      ...(highlights && highlights.length > 0 ? { highlights } : {}),
-    }];
-  });
 }
 
 /** Maximum entries rendered in a paths section before overflow is reported. */
@@ -264,20 +228,12 @@ function writeErrorSentence(text: string): string {
   return text.split("\n", 1)[0]?.trim() || "Could not write file";
 }
 
-function findErrorSentence(text: string): string {
-  if (/ENOENT|no such file|not found|path not found/i.test(text)) return "Search root does not exist";
-  if (/EACCES|permission denied/i.test(text)) return "Permission denied";
-  if (/invalid.*pattern|pattern.*invalid/i.test(text)) return "Invalid pattern";
-  return text.split("\n", 1)[0]?.trim() || "Search failed";
-}
-
 function builtinErrorSentence(name: BuiltinName, text: string, args: Record<string, unknown>): string {
   switch (name) {
     case "read": return readErrorSentence(text);
     case "ls": return lsErrorSentence(text);
     case "edit": return editErrorSentence(text, args);
     case "write": return writeErrorSentence(text);
-    case "find": return findErrorSentence(text);
     default: return text.split("\n", 1)[0]?.trim() || "Tool failed";
   }
 }
@@ -296,20 +252,6 @@ function resultSections(
     const items = sortPathItems(pathItemsFromText(text));
     if (items.length === 0) return [];
     return sections(pathsSection("Entries", items, false));
-  }
-  if (name === "find") {
-    if (!expanded) return [];
-    const items = pathItemsFromText(text);
-    if (items.length === 0) return [];
-    return sections(pathsSection("Results", items, false));
-  }
-  if (name === "grep") {
-    const items = grepMatchItems(text, stringValue(args.pattern));
-    return sections(
-      items.length > 0
-        ? matchesSection("Matches", items, true)
-        : undefined,
-    );
   }
   if (!expanded) return [];
   if (name === "read") {
@@ -414,7 +356,6 @@ function builtinSummary(
   args: Record<string, unknown>,
   details: Record<string, unknown> | undefined,
   text: string,
-  cwd: string,
   writeKind?: "create" | "overwrite",
 ): string | undefined {
   if (name === "read") {
@@ -439,22 +380,6 @@ function builtinSummary(
     const shown = Math.min(items.length, MAX_DISPLAY_PATHS);
     if (items.length > shown) parts.push(`${items.length - shown} not shown`);
     return parts.join(" · ");
-  }
-  if (name === "find") {
-    const items = pathItemsFromText(text);
-    const root = stringValue(args.path) ?? ".";
-    const count = items.length;
-    if (count === 0) return "No files found";
-    const rootLabel = root === "." ? "" : ` in ${formatDisplayPath(root, cwd)}`;
-    const shown = Math.min(count, MAX_DISPLAY_PATHS);
-    const overflow = count > shown ? ` · ${count - shown} not shown` : "";
-    return `${plural(count, "file")}${rootLabel}${overflow}`;
-  }
-  if (name === "grep") {
-    const items = grepMatchItems(text, stringValue(args.pattern));
-    if (items.length === 0) return "No matches";
-    const files = new Set(items.map((item) => item.path)).size;
-    return `${plural(items.length, "match", "matches")} in ${plural(files, "file")}`;
   }
   if (name === "bash") {
     const lines = countTextLines(text.trimEnd());
@@ -507,7 +432,7 @@ function resultDescription(
   const sentence = isErrorResult
     ? builtinErrorSentence(name, text, args)
     : undefined;
-  const summarySentence = isErrorResult ? undefined : builtinSummary(name, args, details, text, cwd, writeKind);
+  const summarySentence = isErrorResult ? undefined : builtinSummary(name, args, details, text, writeKind);
   // Detect bounded results; they carry the `truncated` qualifier.
   const readContinuation = name === "read" ? parseReadContinuation(text) : undefined;
   const readContentText = readContinuation ? text.slice(0, text.length - readContinuation.hintText.length).trimEnd() : text;
@@ -515,13 +440,11 @@ function resultDescription(
   const isTruncated = truncation?.truncated === true
     || readContinuation !== undefined
     || (name === "ls" && (details?.entryLimitReached !== undefined || truncation?.truncated === true))
-    || (name === "find" && (details?.resultLimitReached !== undefined || truncation?.truncated === true))
-    || (name === "grep" && grepMatchItems(text, stringValue(args.pattern)).length + new Set(grepMatchItems(text, stringValue(args.pattern)).map((i) => i.path)).size > DEFAULT_DISPLAY_POLICY.previewLines)
     || (name === "write" && typeof args.content === "string" && args.content.replace(/\r\n?/g, "\n").split("\n").length > DEFAULT_DISPLAY_POLICY.previewLines);
   const description: DisplayDescriptionV1 = {
     version: 1,
     tool: name,
-    family: name === "bash" ? "execution" : name === "grep" ? "search" : "filesystem",
+    family: name === "bash" ? "execution" : "filesystem",
     lifecycle: isErrorResult ? "failed" : partial ? "running" : "completed",
     title: builtinTitle(name),
     ...builtinTarget(name, args, cwd, readReturnedLines),
@@ -544,13 +467,13 @@ function resultDescription(
   if (name === "write" && typeof args.content === "string" && !isErrorResult) {
     return { ...description, preview: { text: args.content } };
   }
-  // ls, find, read, and grep produce structured sections or just a summary;
-  // suppress the flat text preview so the structured render or the summary
-  // row is the sole body content.
+  // ls and read produce structured sections or just a summary; suppress the
+  // flat text preview so the structured render or the summary row is the
+  // sole body content.
   if (isErrorResult) {
     return description;
   }
-  if ((name === "ls" || name === "find" || name === "grep" || name === "read") && description.sections && description.sections.length > 0) {
+  if ((name === "ls" || name === "read") && description.sections && description.sections.length > 0) {
     return description;
   }
   // read with no sections (collapsed or empty) must not show a text preview.
@@ -568,7 +491,7 @@ function writePreviewKey(args: Record<string, unknown>): string {
 
 /**
  * Derive an explicit lifecycle for Pi built-ins (Read, Edit, Write,
- * List, Find, Grep, Bash).
+ * List, Bash).
  */
 function builtinLifecycle(
   context: { executionStarted: boolean; argsComplete: boolean; isPartial: boolean; isError: boolean },
@@ -587,9 +510,7 @@ function adapterFor(name: BuiltinName, cwd: string): GenericAdapter {
   return {
     describeCall(args, context) {
       const desc = callDescription(name, args as Record<string, unknown>, cwd, context.executionStarted);
-      return (name === "read" || name === "edit" || name === "write" || name === "ls" || name === "find" || name === "grep" || name === "bash")
-        ? { ...desc, lifecycle: builtinLifecycle(context, "call") }
-        : desc;
+      return { ...desc, lifecycle: builtinLifecycle(context, "call") };
     },
     ...(name === "write" ? {
       callDescriptionKey(args: Record<string, unknown>) {
@@ -630,9 +551,7 @@ function adapterFor(name: BuiltinName, cwd: string): GenericAdapter {
       }
       const writeKind = name === "write" ? (context.state as Record<string, unknown>)?.writePreviewKind as "create" | "overwrite" | undefined : undefined;
       const desc = resultDescription(name, context.args as Record<string, unknown>, result, options.isPartial, cwd, writeKind);
-      return (name === "read" || name === "edit" || name === "write" || name === "ls" || name === "find" || name === "grep")
-        ? { ...desc, lifecycle: builtinLifecycle(context, "result") }
-        : desc;
+      return { ...desc, lifecycle: builtinLifecycle(context, "result") };
     },
   } as GenericAdapter;
 }
@@ -761,8 +680,6 @@ export default function registerDisplayBuiltins(
     // anchored write cannot exist.
     let anchoredWriteActive = false;
     const definitions: GenericDefinition[] = [
-      createGrepToolDefinition(ctx.cwd),
-      createFindToolDefinition(ctx.cwd),
       createLsToolDefinition(ctx.cwd),
       createEditToolDefinition(ctx.cwd),
       // Narrow anchored parent-write seam (#264): the factory definition stays

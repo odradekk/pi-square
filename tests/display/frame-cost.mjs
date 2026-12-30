@@ -96,33 +96,30 @@ function bashDescription() {
   };
 }
 
-function grepDescription() {
+function writeDescription() {
   return {
     version: 1,
-    tool: "rg",
-    family: "search",
+    tool: "write",
+    family: "filesystem",
     lifecycle: "completed",
     phase: "result",
-    title: "Search",
-    target: "OperationalDisplayComponent",
-    durationMs: 310,
-    qualifiers: [],
+    title: "Write",
+    target: "src/display/components.ts",
+    targetKind: "path",
+    durationMs: 18,
     sections: [
       {
-        title: "Matches",
+        title: "Content",
         blocks: [{
-          kind: "matches",
-          items: Array.from({ length: 15 }, (_, i) => ({
-            path: `src/module-${i % 4}.ts`,
-            line: 10 + i * 7,
-            column: 3,
-            excerpt: `const component = new OperationalDisplayComponent(desc, policy, theme, opts);`,
-          })),
+          kind: "code",
+          text: Array.from({ length: 20 }, (_, i) => `export const value${i} = ${i};`).join("\n"),
+          language: "ts",
+          lineNumbers: true,
         }],
         compact: false,
       },
     ],
-    summary: "15 matches in 4 files",
+    summary: "20 lines · 420 B",
   };
 }
 
@@ -148,7 +145,7 @@ function editDescription() {
   };
 }
 
-const descriptions = [readDescription(), bashDescription(), grepDescription(), editDescription()];
+const descriptions = [readDescription(), bashDescription(), writeDescription(), editDescription()];
 
 function buildEntries(count) {
   const entries = [];

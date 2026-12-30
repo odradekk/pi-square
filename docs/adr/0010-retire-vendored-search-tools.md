@@ -1,8 +1,14 @@
 ---
-status: accepted
+status: superseded in part by ADR-0020
 ---
 
 # Retire the vendored search tools
+
+> Note: [ADR-0020](0020-retire-grep-find-display.md) retires pi-square's
+> re-registration of Pi's built-in `grep` and `find` tools, their display
+> catalog entries, and the `search` family. The `rg`/`fd` retirement decision,
+> supply model, package consequences, and remaining statements below stay in
+> force; the display-side consequences are superseded.
 
 In the 11.0 release, pi-square retires the `rg` and `fd` extension tools and
 deletes the `bin/` directory that vendored their executables. Local text search

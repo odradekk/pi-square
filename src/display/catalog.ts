@@ -60,19 +60,6 @@ export const DISPLAY_CATALOG: readonly DisplayToolCatalogEntry[] = Object.freeze
     family: "filesystem",
     description: "Write content to a file",
   },
-  {
-    name: "find",
-    title: "Find",
-    family: "filesystem",
-    description: "Find files and directories by pattern",
-  },
-  // ── search ──────────────────────────────────────────────────────
-  {
-    name: "grep",
-    title: "Grep",
-    family: "search",
-    description: "Search file contents using literal or regex patterns",
-  },
   // ── execution ───────────────────────────────────────────────────
   {
     name: "bash",

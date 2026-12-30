@@ -28,7 +28,7 @@ const ctxFor = (cwd, extra = {}) => ({
 });
 const BUILTIN = { path: "<builtin>", source: "built-in", scope: "temporary", origin: "top-level" };
 const PROBES = ["web_search", "todo"];
-const BUILTINS = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+const BUILTINS = ["read", "ls", "edit", "write", "bash"];
 
 function createHarness(config) {
   const events = new Map();

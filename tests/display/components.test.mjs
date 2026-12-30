@@ -19,14 +19,14 @@ const plainTheme = {
 
 const description = {
   version: 1,
-  tool: "rg",
-  family: "search",
+  tool: "read",
+  family: "filesystem",
   lifecycle: "completed",
-  title: "Search",
+  title: "Read",
   target: "src\x1b]0;owned\x07",
-  metadata: [{ label: "matches", value: "3" }, { label: "token", value: "ghp_SECRET" }],
+  metadata: [{ label: "items", value: "3" }, { label: "token", value: "ghp_SECRET" }],
   durationMs: 1250,
-  rows: [{ text: "3 matches in 2 files" }],
+  rows: [{ text: "60 lines · 2.1 KB" }],
   preview: { text: "one\ntwo\nthree", omittedLines: 2 },
   progress: { current: 3, total: 3, label: "files" },
 };
@@ -34,20 +34,20 @@ const description = {
 const summaryPolicy = { ...DEFAULT_DISPLAY_POLICY, resultMode: "summary" };
 const summary = new OperationalDisplayComponent(description, summaryPolicy, plainTheme, { expanded: false });
 const summaryText = summary.render(80).join("\n");
-assert.match(summaryText, /✓ Search src/, "header shows marker, title, and target with natural single-space spacing");
+assert.match(summaryText, /✓ Read src/, "header shows marker, title, and target with natural single-space spacing");
 assert.match(summaryText, /1\.3s/);
 assert.match(summaryText, /files 3\/3/);
 assert.doesNotMatch(summaryText, /SECRET|owned|one/);
-assert.match(summaryText, /3 matches/, "the inline summary states the outcome");
+assert.match(summaryText, /60 lines/, "the inline summary states the outcome");
 // Metadata is opt-in: the default policy renders no key=value row.
-assert.doesNotMatch(summaryText, /matches=3/, "metadata stays off by default");
+assert.doesNotMatch(summaryText, /items=3/, "metadata stays off by default");
 const summaryExpanded = new OperationalDisplayComponent(description, summaryPolicy, plainTheme, { expanded: true }).render(80).join("\n");
-assert.doesNotMatch(summaryExpanded, /matches=3/, "metadata stays off by default when expanded");
+assert.doesNotMatch(summaryExpanded, /items=3/, "metadata stays off by default when expanded");
 const metadataOn = { ...summaryPolicy, showMetadata: true };
 const metadataExpanded = new OperationalDisplayComponent(description, metadataOn, plainTheme, { expanded: true }).render(80);
-const metadataRows = metadataExpanded.slice(1).filter((line) => line.includes("matches=3"));
+const metadataRows = metadataExpanded.slice(1).filter((line) => line.includes("items=3"));
 assert.equal(metadataRows.length, 1, "explicitly enabled metadata renders exactly one row");
-assert.match(stripVTControlCharacters(metadataRows[0] ?? ""), /^ {2}matches=3 · token=\[REDACTED\]/, "the metadata row lists key=value fields");
+assert.match(stripVTControlCharacters(metadataRows[0] ?? ""), /^ {2}items=3 · token=\[REDACTED\]/, "the metadata row lists key=value fields");
 // The metadata row uses the muted tone, verified through a tagging theme.
 const tagTheme = {
   fg(token, text) { return `<${token}>${text}</${token}>`; },
@@ -57,7 +57,7 @@ const tagTheme = {
 };
 const taggedMetadata = new OperationalDisplayComponent(description, metadataOn, tagTheme, { expanded: true }).render(80);
 assert.ok(
-  taggedMetadata.slice(1).some((line) => line.includes("<muted>matches=3")),
+  taggedMetadata.slice(1).some((line) => line.includes("<muted>items=3")),
   "the metadata row renders in the muted tone",
 );
 assert.doesNotMatch(metadataExpanded.join("\n"), /SECRET/, "expanded metadata redacts secret-shaped values");
@@ -71,10 +71,10 @@ assert.match(previewText, /⋯ \+2 lines/, "the render-layer clip states the omi
 const previewCollapsed = new OperationalDisplayComponent(description, previewPolicy, plainTheme, { expanded: false });
 const previewCollapsedText = previewCollapsed.render(40).join("\n");
 assert.doesNotMatch(previewCollapsedText, /one|⋯ \+2 lines/, "collapsed hides the preview payload");
-assert.match(previewCollapsedText, /3 matches/, "collapsed shows the inline summary");
+assert.match(previewCollapsedText, /60 lines/, "collapsed shows the inline summary");
 const hiddenPolicy = { ...DEFAULT_DISPLAY_POLICY, resultMode: "hidden" };
 const hidden = new OperationalDisplayComponent(description, hiddenPolicy, plainTheme, { expanded: false }).render(80).join("\n");
-assert.doesNotMatch(hidden, /3 matches|one/);
+assert.doesNotMatch(hidden, /60 lines|one/);
 const error = new OperationalDisplayComponent(
   { ...description, lifecycle: "failed", rows: [], error: "security warning", errorRaw: "Bearer abc-secret" },
   hiddenPolicy,
@@ -94,10 +94,10 @@ assert.doesNotMatch(errorExpanded, /abc-secret/);
 
 const noWrapDescription = {
   version: 1,
-  tool: "rg",
-  family: "search",
+  tool: "read",
+  family: "filesystem",
   lifecycle: "completed",
-  title: "Search",
+  title: "Read",
   rows: [{ text: `row ${"long ".repeat(30)}ROW_TAIL` }],
   preview: { text: `preview ${"wide ".repeat(30)}PREVIEW_TAIL` },
 };
@@ -134,10 +134,10 @@ for (const component of [hanging, row, rule, bounded]) {
 
 const structuredDescription = {
   version: 1,
-  tool: "rg",
-  family: "search",
+  tool: "read",
+  family: "filesystem",
   lifecycle: "completed",
-  title: "Search",
+  title: "Read",
   target: "needle",
   sections: [
     {
@@ -146,8 +146,8 @@ const structuredDescription = {
       compact: true,
     },
     {
-      title: "Matches",
-      blocks: [{ kind: "matches", items: [{ path: "src/a.ts", line: 12, column: 4, excerpt: "const needle = true;" }] }],
+      title: "Findings",
+      blocks: [{ kind: "records", items: [{ title: "src/a.ts", fields: [{ label: "line", value: "12" }], body: "const needle = true;" }] }],
       compact: false,
     },
     {
@@ -165,15 +165,15 @@ const structuredCollapsed = new OperationalDisplayComponent(structuredCollapsedD
 // C4 revision: non-mutation tools collapse to exactly one row, so compact
 // sections no longer render in the collapsed body.
 assert.doesNotMatch(structuredCollapsed, /returned=2/);
-assert.doesNotMatch(structuredCollapsed, /Matches|console\.log/);
+assert.doesNotMatch(structuredCollapsed, /Findings|console\.log/);
 const structuredExpanded = new OperationalDisplayComponent(structuredDescription, DEFAULT_DISPLAY_POLICY, plainTheme, { expanded: true }).render(80).join("\n");
 assert.match(structuredExpanded, /Output/);
 assert.match(structuredExpanded, /1\s+const needle/);
 const structuredLines = structuredExpanded.split("\n");
 // Quiet indentation: section titles and content carry the two-cell evidence
 // indent (plus their own deeper content indentation); no tree rails render.
-assert.match(structuredLines.find((line) => line.includes("Matches")) ?? "", /^ {2}Matches/);
-assert.match(structuredLines.find((line) => line.includes("src/a.ts")) ?? "", /^ {4}src\/a\.ts/);
+assert.match(structuredLines.find((line) => line.includes("Findings")) ?? "", /^ {2}Findings/);
+assert.match(structuredLines.find((line) => line.includes("src/a.ts")) ?? "", /^ {6}src\/a\.ts/);
 assert.ok(structuredLines.every((line) => !/^[│└├]/.test(line)), "no tree rails on any body line");
 for (const width of [39, 40, 63, 64, 80, 99, 100, 120]) {
   const lines = new OperationalDisplayComponent(structuredDescription, DEFAULT_DISPLAY_POLICY, plainTheme, { expanded: true }).render(width);

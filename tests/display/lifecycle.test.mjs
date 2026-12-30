@@ -33,11 +33,11 @@ try {
   const updated = structuredClone(DEFAULT_CONFIG);
   updated.display = {
     motion: "off",
-    agent: { path: join(agentDir, "config", "pi-square.json"), config: { tools: { rg: { previewLines: 22 } } } },
+    agent: { path: join(agentDir, "config", "pi-square.json"), config: { tools: { read: { previewLines: 22 } } } },
   };
   controller.applyConfig(updated, { mode: "tui" });
   assert.equal(controller.runtime.instanceId, session.instanceId, "hot config keeps runtime identity");
-  assert.equal(controller.runtime.policyFor("rg", "search").policy.previewLines, 22);
+  assert.equal(controller.runtime.policyFor("read", "filesystem").policy.previewLines, 22);
   assert.equal(invalidations, 1);
 
   const commands = new Map();

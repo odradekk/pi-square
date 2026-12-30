@@ -70,7 +70,7 @@ for (const family of DISPLAY_FAMILIES) {
 
 const expectedTools = [
   // Pi built-in
-  "read", "ls", "edit", "replace", "insert", "write", "find", "grep",
+  "read", "ls", "edit", "replace", "insert", "write",
   // Platform shell
   "bash", "pwsh",
   // pi-square remote
@@ -197,14 +197,14 @@ assert.equal(MOTION_FULL_INTERVAL_MS, 120);
 assert.equal(MOTION_REDUCED_INTERVAL_MS, 1_000);
 assert.equal(RUNNING_PULSE_PERIOD_MS, 1_600);
 
-// ── Five families ────────────────────────────────────────────────────
+// ── Four families ────────────────────────────────────────────────────
 
-assert.equal(DISPLAY_FAMILIES.length, 5);
-assert.deepEqual([...DISPLAY_FAMILIES], ["filesystem", "search", "execution", "remote", "workflow"]);
+assert.equal(DISPLAY_FAMILIES.length, 4);
+assert.deepEqual([...DISPLAY_FAMILIES], ["filesystem", "execution", "remote", "workflow"]);
 
 // ── catalogFamilyFor helper ──────────────────────────────────────────
 
-assert.equal(catalogFamilyFor("grep"), "search");
+assert.equal(catalogFamilyFor("read"), "filesystem");
 assert.equal(catalogFamilyFor("bash"), "execution");
 assert.equal(catalogFamilyFor("nonexistent"), undefined);
 

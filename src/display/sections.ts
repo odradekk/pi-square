@@ -7,7 +7,6 @@ import { padVisible, rightPriorityRows, wrapHanging } from "./layout";
 import { sanitizeDisplayLine, sanitizeDisplayText, sanitizeMarkdownForDisplay, truncateCodePoints } from "./sanitize";
 import { styleTone } from "./theme";
 import type {
-  DisplayMatchItem,
   DisplayPolicy,
   DisplayRecordItem,
   DisplaySection,
@@ -178,114 +177,6 @@ function renderPaths(block: Extract<DisplaySectionBlock, { kind: "paths" }>, con
   return lines;
 }
 
-/**
- * Build an excerpt string with highlighted ranges emphasized in the accent
- * tone. Non-highlighted text uses the item tone (default or muted). The
- * sanitized text and highlight offsets are assumed to match (valid for
- * normal source text without embedded control characters).
- */
-function excerptWithHighlights(
-  item: DisplayMatchItem,
-  context: RenderContext,
-): string {
-  if (!item.excerpt) return "";
-  const sanitized = truncateCodePoints(sanitizeDisplayText(item.excerpt), MAX_SECTION_TEXT_CODE_POINTS);
-  const baseTone = item.tone ?? "default";
-  const highlights = item.highlights;
-  if (!highlights || highlights.length === 0) {
-    return styleTone(context.theme, baseTone, sanitized);
-  }
-  const sorted = [...highlights].sort((a, b) => a.start - b.start);
-  let result = "";
-  let pos = 0;
-  for (const range of sorted) {
-    const start = Math.max(pos, Math.min(range.start, sanitized.length));
-    const end = Math.max(start, Math.min(range.end, sanitized.length));
-    if (start > pos) {
-      result += styleTone(context.theme, baseTone, sanitized.slice(pos, start));
-    }
-    result += styleTone(context.theme, "accent", sanitized.slice(start, end));
-    pos = end;
-  }
-  if (pos < sanitized.length) {
-    result += styleTone(context.theme, baseTone, sanitized.slice(pos));
-  }
-  return result;
-}
-
-/**
- * Grouped match rendering: a file row, then one row per match with a
- * right-aligned dim line number and the matched text emphasized. Long
- * lines are truncated with `…` and never wrapped. No column number and no
- * match/context label. A muted-tone item (context line) renders without
- * emphasis. The optional `meta` suffix (e.g. `+N lines`) is right-aligned
- * at the end of the row.
- */
-function renderMatches(block: Extract<DisplaySectionBlock, { kind: "matches" }>, context: RenderContext): string[] {
-  const items = block.items.slice(0, MAX_SECTION_ITEMS);
-  if (items.length === 0) return [];
-
-  // Flat mode: items without line numbers render as one row per item:
-  // `path  context…`, with optional right-aligned meta.
-  const flatMode = items.every((item) => item.line === undefined);
-  if (flatMode) {
-    const lines: string[] = [];
-    for (const item of items) {
-      const pathText = context.theme.fg("dim", truncateCodePoints(sanitizeDisplayLine(item.path), 256));
-      const excerpt = excerptWithHighlights(item, context);
-      const meta = item.meta ? context.theme.fg("muted", truncateCodePoints(sanitizeDisplayLine(item.meta), 256)) : "";
-      const left = `  ${pathText}  ${excerpt}`;
-      if (meta) {
-        // Keep every row: when the meta cannot share the line it stacks as
-        // a muted suffix row instead of disappearing.
-        lines.push(...rightPriorityRows(left, meta, context.width, 2, 4).map((line) => padVisible(line, context.width)));
-      } else {
-        lines.push(padVisible(truncateToWidth(left, context.width, "\u2026"), context.width));
-      }
-    }
-    if (block.items.length > items.length) {
-      lines.push(padVisible(context.theme.fg("muted", `${block.items.length - items.length} matches omitted`), context.width));
-    }
-    return lines;
-  }
-
-  const lines: string[] = [];
-  let currentPath: string | null = null;
-
-  // Compute the line-number field width across all visible items so every
-  // match row aligns within the section.
-  const maxLine = items.reduce((max, item) => Math.max(max, item.line ?? 0), 0);
-  const lineFieldWidth = Math.max(1, String(maxLine).length);
-
-  for (const item of items) {
-    // Emit a file-header row when the path changes.
-    if (item.path !== currentPath) {
-      currentPath = item.path;
-      lines.push(padVisible(
-        `  ${context.theme.fg("dim", truncateCodePoints(sanitizeDisplayLine(item.path), 2_048))}`,
-        context.width,
-      ));
-    }
-
-    // Build the match row: indent + right-aligned line number + excerpt.
-    const lineNumber = item.line !== undefined
-      ? context.theme.fg("dim", String(item.line).padStart(lineFieldWidth))
-      : " ".repeat(lineFieldWidth);
-    const prefix = `    ${lineNumber}  `;
-    const excerpt = excerptWithHighlights(item, context);
-    const meta = item.meta ? context.theme.fg("muted", truncateCodePoints(sanitizeDisplayLine(item.meta), 256)) : "";
-    const row = meta
-      ? rightPriorityRows(`${prefix}${excerpt}`, meta, context.width, 2, 4)[0] ?? ""
-      : truncateToWidth(`${prefix}${excerpt}`, context.width, "\u2026");
-    lines.push(padVisible(row, context.width));
-  }
-
-  if (block.items.length > items.length) {
-    lines.push(padVisible(context.theme.fg("muted", `${block.items.length - items.length} matches omitted`), context.width));
-  }
-  return lines;
-}
-
 function renderActivity(block: Extract<DisplaySectionBlock, { kind: "activity" }>, context: RenderContext): string[] {
   const items = block.items.slice(0, MAX_SECTION_ITEMS);
   // `!` is the established completed-with-warning fallback glyph, reused here
@@ -310,7 +201,6 @@ function renderBlock(block: DisplaySectionBlock, context: RenderContext, expande
     case "list": return renderList(block, context);
     case "records": return renderRecords(block, context);
     case "paths": return renderPaths(block, context);
-    case "matches": return renderMatches(block, context);
     case "activity": return renderActivity(block, context);
     case "diff": return renderDisplayDiffLines(block.diff, context.policy, context.theme, context.width, { expanded });
   }

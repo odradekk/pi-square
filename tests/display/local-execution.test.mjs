@@ -109,10 +109,10 @@ for (const [name, args, expected] of [
   }
 }
 
-const dynamic = decorateInternalTool(definition("grep"), () => runtime);
+const dynamic = decorateInternalTool(definition("ls"), () => runtime);
 const result = { content: [{ type: "text", text: "dynamic preview" }], details: { returned: 1 } };
-assert.match(dynamic.renderResult(result, { expanded: true, isPartial: false }, theme, context({ pattern: "x" }, { expanded: true })).render(80).join("\n"), /dynamic preview/, "expanded shows the preview content");
-assert.doesNotMatch(dynamic.renderResult(result, { expanded: false, isPartial: false }, theme, context({ pattern: "x" })).render(80).join("\n"), /dynamic preview/, "collapsed hides the preview payload");
+assert.match(dynamic.renderResult(result, { expanded: true, isPartial: false }, theme, context({ path: "." }, { expanded: true })).render(80).join("\n"), /dynamic preview/, "expanded shows the preview content");
+assert.doesNotMatch(dynamic.renderResult(result, { expanded: false, isPartial: false }, theme, context({ path: "." })).render(80).join("\n"), /dynamic preview/, "collapsed hides the preview payload");
 runtime.dispose();
 const summaryConfig = structuredClone(DEFAULT_CONFIG);
 summaryConfig.display = {

@@ -6,8 +6,6 @@ import jiti from "jiti";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
-  createFindToolDefinition,
-  createGrepToolDefinition,
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -70,8 +68,6 @@ try {
 
   const factories = [
     createReadToolDefinition,
-    createGrepToolDefinition,
-    createFindToolDefinition,
     createLsToolDefinition,
     createEditToolDefinition,
     createWriteToolDefinition,

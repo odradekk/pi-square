@@ -81,10 +81,9 @@ addition:
 | 46 | A metadata row prints `exit`, `durationMs`, `flavor`, and `version` as key-value pairs | C4 |
 | 47 | Two empty rows remain between the output and the summary | — |
 
-Defect 43 is the same class as the duplication that
-[grep.md](grep.md) records, but here it duplicates a whole
-error body rather than metadata. It is specific to the internal execution
-adapter; the `bash` built-in path does not have it.
+Defect 43 duplicates a whole error body in the collapsed result. It is
+specific to the internal execution adapter; the `bash` built-in path does not
+have it.
 
 ## Target design
 

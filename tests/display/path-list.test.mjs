@@ -4,10 +4,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createFindToolDefinition,
-  createLsToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { createLsToolDefinition } from "@earendil-works/pi-coding-agent";
 import jiti from "jiti";
 
 const load = jiti(import.meta.url, { moduleCache: false });
@@ -141,35 +138,6 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 3. FIND result shows path-kind markers and pattern target ──────
-
-{
-  const runtime = newRuntime();
-  const decorated = decorateBuiltinDefinition(createFindToolDefinition(TMP), TMP, () => runtime);
-
-  const call = decorated.renderCall({ pattern: "*.ts", path: "." }, plainTheme, makeCtx({ pattern: "*.ts", path: "." }, { argsComplete: true, executionStarted: true }));
-  const callText = stripVTControlCharacters(call.render(80).join("\n"));
-  assert.match(callText, /Find/, "find call shows the Find title");
-  assert.match(callText, /\*\.ts/, "find call shows pattern as target");
-
-  const result = decorated.renderResult(
-    { content: [{ type: "text", text: "src/index.ts\nsrc/utils.ts" }], details: {} },
-    { expanded: true, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "*.ts", path: "." }, { argsComplete: true, executionStarted: true, lastComponent: call, isError: false, expanded: true }),
-  );
-  const text = stripVTControlCharacters(result.render(80).join("\n"));
-
-  assert.match(text, /^✓ Find/, "find result shows the Find title");
-  assert.match(text, /\*\.ts/, "find result shows pattern as target");
-  assert.match(text, /src\/index\.ts/, "find result shows file path");
-  assert.doesNotMatch(text, /f src\/index/, "no f prefix on find results");
-  assert.doesNotMatch(text, /f src\/utils\.ts/, "no f prefix on find results");
-
-  runtime.dispose();
-}
-
-// ─── 4. Empty result shows explicit message ─────────────────────────
 
 {
   const runtime = newRuntime();
@@ -188,18 +156,6 @@ function newRuntime() {
   assert.match(lsText, /Empty directory/, "empty ls result shows 'Empty directory'");
   assert.doesNotMatch(lsText, /Entries/, "empty ls result has no entries section");
 
-  // FIND empty
-  const findDecorated = decorateBuiltinDefinition(createFindToolDefinition(TMP), TMP, () => runtime);
-  const findCall = findDecorated.renderCall({ pattern: "nonexistent", path: "." }, plainTheme, makeCtx({ pattern: "nonexistent", path: "." }, { argsComplete: true, executionStarted: true }));
-  const findResult = findDecorated.renderResult(
-    { content: [{ type: "text", text: "" }], details: {} },
-    { expanded: false, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "nonexistent", path: "." }, { argsComplete: true, executionStarted: true, lastComponent: findCall, isError: false }),
-  );
-  const findText = stripVTControlCharacters(findResult.render(80).join("\n"));
-  assert.match(findText, /^✓/, "empty find result renders completed marker");
-  assert.match(findText, /No files found/, "empty find result shows 'No files found'");
 
   runtime.dispose();
 }
@@ -312,12 +268,11 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 9. Family is filesystem for ls and find ────────────────────────
+// ─── 9. Family is filesystem for ls ─────────────────────────────────
 
 {
   const runtime = newRuntime();
   const lsDecorated = decorateBuiltinDefinition(createLsToolDefinition(TMP), TMP, () => runtime);
-  const findDecorated = decorateBuiltinDefinition(createFindToolDefinition(TMP), TMP, () => runtime);
 
   const lsCall = lsDecorated.renderCall({ path: "." }, plainTheme, makeCtx({ path: "." }, { argsComplete: true, executionStarted: true }));
   const lsResult = lsDecorated.renderResult(
@@ -330,34 +285,20 @@ function newRuntime() {
   const lsText = stripVTControlCharacters(lsResult.render(80).join("\n"));
   assert.match(lsText, /✓ List/, "ls renders through filesystem family");
 
-  const findCall = findDecorated.renderCall({ pattern: "*.ts", path: "." }, plainTheme, makeCtx({ pattern: "*.ts", path: "." }, { argsComplete: true, executionStarted: true }));
-  const findResult = findDecorated.renderResult(
-    { content: [{ type: "text", text: "file.ts" }], details: {} },
-    { expanded: false, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "*.ts", path: "." }, { argsComplete: true, executionStarted: true, lastComponent: findCall, isError: false }),
-  );
-  const findText = stripVTControlCharacters(findResult.render(80).join("\n"));
-  assert.match(findText, /✓ Find/, "find renders through filesystem family (not search)");
-
   runtime.dispose();
 }
 
-// ─── 13. Execution unchanged for ls and find ────────────────────────
+// ─── 13. Execution unchanged for ls ────────────────────────────────
 
 {
   const runtime = newRuntime();
   const lsDef = createLsToolDefinition(TMP);
-  const findDef = createFindToolDefinition(TMP);
   const lsDecorated = decorateBuiltinDefinition(lsDef, TMP, () => runtime);
-  const findDecorated = decorateBuiltinDefinition(findDef, TMP, () => runtime);
 
   // Verify execute is the original function (not wrapped)
   assert.equal(lsDecorated.execute, lsDef.execute, "ls execute unchanged");
-  assert.equal(findDecorated.execute, findDef.execute, "find execute unchanged");
   // Verify parameters unchanged
   assert.deepEqual(lsDecorated.parameters, lsDef.parameters, "ls parameters unchanged");
-  assert.deepEqual(findDecorated.parameters, findDef.parameters, "find parameters unchanged");
 
   runtime.dispose();
 }

@@ -44,7 +44,7 @@ function harness(overrides = {}) {
   let currentConfig = structuredClone(DEFAULT_CONFIG);
   const snapshots = new Map([
     ["agent", snapshot("agent", { defaults: { previewLines: 10 } }, true)],
-    ["project", snapshot("project", { families: { search: { resultMode: "preview" } } })],
+    ["project", snapshot("project", { families: { filesystem: { resultMode: "preview" } } })],
   ]);
   const calls = [];
   const services = {
@@ -101,8 +101,8 @@ assert.throws(() => __testables.parseFieldValue("previewLines", "81"), /1-80/);
 assert.throws(() => __testables.parseFieldValue("diffView", "sideways"), /expected one of/);
 
 {
-  const staged = { motion: "off", defaults: { previewLines: 20 }, tools: { rg: { resultMode: "preview" } } };
-  __testables.resetNode(staged, { kind: "tool", name: "rg", label: "rg", entry: getCatalogEntry("rg") });
+  const staged = { motion: "off", defaults: { previewLines: 20 }, tools: { read: { resultMode: "preview" } } };
+  __testables.resetNode(staged, { kind: "tool", name: "read", label: "read", entry: getCatalogEntry("read") });
   assert.equal(staged.tools, undefined);
   __testables.resetNode(staged, { kind: "global", name: "defaults", label: "Global defaults" });
   assert.equal(staged.motion, undefined);
