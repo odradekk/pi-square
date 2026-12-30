@@ -1,7 +1,7 @@
 # Remote Expanded Results
 
 Scope: `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`
-Parent tools: all five. Child availability follows the existing catalog: `ssh` remains parent-only.
+Parent tools: all five.
 Primary family contract: remote identity and provenance first, bounded remote content second, failures and retries explicit.
 
 ## Shared remote grammar
@@ -98,7 +98,6 @@ Rules:
 - Host fingerprint and auth details show method/state, never key material, passphrases, passwords, or masked input.
 - Terminal output applies the existing raw-cursor accounting and latest-visible projection; this is not full-screen emulation.
 - Connected sessions run commands without per-command confirmation; alternate endpoint confirmation remains once per parent session.
-- Child exposure is unchanged: SSH remains parent-only.
 
 ## Remote regression cases
 

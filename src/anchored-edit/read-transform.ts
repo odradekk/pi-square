@@ -1,12 +1,13 @@
 import { stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { runAnchoredRead, type ReadModelContent } from "./operations.ts";
 
 export type { ReadModelContent };
 import { resolveTarget } from "./fs-write.ts";
-import { toCwd } from "./paths.ts";
+import { anchoredStoreDir, toCwd } from "./paths.ts";
+import { pruneMissing } from "./hash-store.ts";
 import { errCode } from "./utils.ts";
-import { PARENT_OWNER } from "./workspace-support.ts";
-import { pruneMissingForAllOwners } from "./partitions.ts";
+import { loadAnchoredHashStore, PARENT_OWNER } from "./workspace-support.ts";
 
 function textContent(text: string): ReadModelContent {
   return [{ type: "text", text }];
@@ -45,8 +46,7 @@ export interface AnchoredReadPathOptions {
   /**
    * Persistent session directory of the initiating session, used to locate the
    * anchor store (`<sessionDir>/anchored-edit/`). Undefined or "" selects the
-   * throwaway temp-directory fallback for non-persisted sessions. Child
-   * compositions pass the parent session's directory captured at assembly time.
+   * throwaway temp-directory fallback for non-persisted sessions.
    */
   sessionDir?: string;
 }
@@ -84,6 +84,50 @@ export async function guardAnchoredRead(
     // Let Pi's factory preserve its standard not-found and access errors.
   }
   return undefined;
+}
+
+/**
+ * Resolves the store directory for one workspace session. The persistent
+ * session directory is authoritative; when it is absent (a non-persisted
+ * session) the throwaway temp fallback is keyed by the real path of the cwd,
+ * matching how the read and replace operations resolve their workspace root.
+ * Returns undefined when there is no session directory and the cwd no longer
+ * exists, in which case there is no store to manage.
+ */
+function storeDirOf(cwd: string, sessionDir: string | undefined): string | undefined {
+  if (sessionDir && sessionDir.trim().length > 0) return anchoredStoreDir(sessionDir, cwd);
+  let root: string;
+  try {
+    root = realpathSync(cwd);
+  } catch {
+    return undefined;
+  }
+  return anchoredStoreDir(undefined, root);
+}
+
+/**
+ * Prunes records for files that no longer exist across every owner partition
+ * in the workspace store, not only the parent. Each owner's store is opened
+ * and pruned so stale records do not outlive their files.
+ */
+async function pruneMissingForAllOwners(cwd: string, sessionDir?: string): Promise<void> {
+  const storeDir = storeDirOf(cwd, sessionDir);
+  if (!storeDir) return;
+  const store = await loadAnchoredHashStore(storeDir, PARENT_OWNER);
+  let owners: string[];
+  try {
+    owners = [...new Set([PARENT_OWNER, ...store.listOwners().map((p) => p.owner)])];
+  } finally {
+    store.release();
+  }
+  for (const owner of owners) {
+    const ownerStore = await loadAnchoredHashStore(storeDir, owner);
+    try {
+      await pruneMissing(ownerStore);
+    } finally {
+      ownerStore.release();
+    }
+  }
 }
 
 export async function initializeAnchoredReadStore(cwd: string, sessionDir?: string): Promise<void> {

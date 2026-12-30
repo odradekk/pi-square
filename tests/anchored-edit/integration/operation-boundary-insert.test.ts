@@ -8,7 +8,6 @@ import {
   replaceBarrier,
   writeBarrier,
 } from "../../../src/anchored-edit/operations";
-import { createChildAnchoredInsertTool } from "../../../src/anchored-edit/child-edit";
 import { createAnchoredInsertToolDefinition } from "../../../src/anchored-edit/workspace-insert";
 import { createAnchoredReplaceToolDefinition } from "../../../src/anchored-edit/workspace-replace";
 import { PARENT_OWNER, loadAnchoredHashStore } from "../../../src/anchored-edit/workspace-support";
@@ -574,13 +573,13 @@ describe("operation boundary — insert blank and empty initialization (#286)", 
   });
 });
 
-describe("operation boundary — child insert (#287)", () => {
-  const CHILD = "subagent_insert_boundary";
+describe("operation boundary — insert under another owner (#287)", () => {
+  const OTHER_OWNER = "other_owner_insert_boundary";
 
-  /** Serves the sample rows to the child owner so its insert authorization
-   *  verifies exactly as a real child read would have. */
-  const setupChildServed = async (cwd: string) => {
-    const store = await loadAnchoredHashStore(anchoredStoreDir(testSessionDir(cwd), cwd), CHILD);
+  /** Serves the sample rows to the other owner so its insert authorization
+   *  verifies exactly as a real read under that owner would have. */
+  const setupOtherServed = async (cwd: string) => {
+    const store = await loadAnchoredHashStore(anchoredStoreDir(testSessionDir(cwd), cwd), OTHER_OWNER);
     try {
       store.mergeServed(join(cwd, "sample.txt"), [..._lineHashesPure(SAMPLE)], SAMPLE);
     } finally {
@@ -588,12 +587,12 @@ describe("operation boundary — child insert (#287)", () => {
     }
   };
 
-  it("a child insert held before its commit blocks a parent replace on the same target until the insert publishes", async () => {
-    await withTempDir("boundary-cinsert-preplace-", async (cwd) => {
+  it("an insert under another owner held before its commit blocks a parent replace on the same target until the insert publishes", async () => {
+    await withTempDir("boundary-oinsert-preplace-", async (cwd) => {
       const path = join(cwd, "sample.txt");
       await writeFile(path, SAMPLE, "utf-8");
       const ctx = makeTestCtx(cwd);
-      await setupChildServed(cwd);
+      await setupOtherServed(cwd);
       const hashes = _lineHashesPure(SAMPLE);
 
       let releaseInsert!: () => void;
@@ -604,9 +603,9 @@ describe("operation boundary — child insert (#287)", () => {
           return new Promise<void>((resolveRelease) => { releaseInsert = resolveRelease; });
         };
       });
-      const insert = createChildAnchoredInsertTool(cwd, CHILD, testSessionDir(cwd));
+      const insert = createAnchoredInsertToolDefinition(cwd, () => true, OTHER_OWNER, testSessionDir(cwd));
       const insertPromise = insert.execute(
-        "child-insert-1",
+        "other-insert-1",
         { path: "sample.txt", anchor: hashes[1]!, direction: "after", lines: ["NEW"] },
         undefined, undefined, ctx,
       );
@@ -630,23 +629,23 @@ describe("operation boundary — child insert (#287)", () => {
     });
   });
 
-  it("a parent insert held before its commit blocks a child insert; the queued child validates against the inserted bytes and its stale authorization refuses", async () => {
-    await withTempDir("boundary-pinsert-cinsert-", async (cwd) => {
+  it("a parent insert held before its commit blocks another owner's insert; the queued insert validates against the inserted bytes and its stale authorization refuses", async () => {
+    await withTempDir("boundary-pinsert-oinsert-", async (cwd) => {
       const path = join(cwd, "sample.txt");
       await writeFile(path, SAMPLE, "utf-8");
       const ctx = makeTestCtx(cwd);
       // The parent's own read serves its owner (insert authorization is
-      // mandatory for every owner), and the child's partition carries rows
-      // for the same version.
+      // mandatory for every owner), and the other owner's partition carries
+      // rows for the same version.
       const read = await anchoredReadOf(cwd, ctx);
       const bbb = rowsOf(read.content).find((row) => row.text === "bbb")!;
-      await setupChildServed(cwd);
+      await setupOtherServed(cwd);
       const hashes = _lineHashesPure(SAMPLE);
 
       let releaseInsert!: () => void;
       const insertEntered = new Promise<void>((resolveEntered) => {
         insertBarrier.beforeCommit = () => {
-          // One-shot: the queued child insert must not park on the same gate.
+          // One-shot: the queued insert must not park on the same gate.
           insertBarrier.beforeCommit = undefined;
           resolveEntered();
           return new Promise<void>((resolveRelease) => { releaseInsert = resolveRelease; });
@@ -660,10 +659,10 @@ describe("operation boundary — child insert (#287)", () => {
       );
       await insertEntered;
 
-      const childInsert = createChildAnchoredInsertTool(cwd, CHILD, testSessionDir(cwd));
-      const childPromise = childInsert.execute(
-        "child-insert-1",
-        { path: "sample.txt", anchor: hashes[1]!, direction: "before", lines: ["CHILD"] },
+      const otherInsert = createAnchoredInsertToolDefinition(cwd, () => true, OTHER_OWNER, testSessionDir(cwd));
+      const otherPromise = otherInsert.execute(
+        "other-insert-1",
+        { path: "sample.txt", anchor: hashes[1]!, direction: "before", lines: ["OTHER"] },
         undefined, undefined, ctx,
       );
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -673,11 +672,11 @@ describe("operation boundary — child insert (#287)", () => {
       const inserted = await parentPromise;
       expect(inserted.details.metrics?.classification).toBe("applied");
 
-      // The child insert ran strictly after the parent's publication: it
-      // observed the inserted bytes, and its rows — recorded for the previous
-      // content version — authorize nothing, so it refuses recoverably and
-      // changes nothing on top of the parent's mutation.
-      const refused = await childPromise;
+      // The other owner's insert ran strictly after the parent's publication:
+      // it observed the inserted bytes, and its rows — recorded for the
+      // previous content version — authorize nothing, so it refuses
+      // recoverably and changes nothing on top of the parent's mutation.
+      const refused = await otherPromise;
       expect(refused.details.status).toBe("warning");
       expect(refused.details.errorCode).toBe("E_RANGE_STALE");
       expect(await readFile(path, "utf-8")).toBe("aaa\nbbb\nNEW\nccc\n");

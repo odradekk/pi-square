@@ -36,7 +36,7 @@ import { DEFAULT_DISPLAY_POLICY } from "./types";
 
 const BUILTIN_NAMES = ["read", "grep", "find", "ls", "edit", "write", "bash"] as const;
 const NON_SHELL_NAMES = BUILTIN_NAMES.filter((name) => name !== "bash");
-const OWN_SOURCE_PROBES = ["web_search", "delegate_subagent", "todo"];
+const OWN_SOURCE_PROBES = ["web_search", "todo"];
 const KNOWN_PI_TOOL_DISPLAY_SYMBOL = Symbol.for("pi-tool-display.api.v1");
 const STATUS_KEY = "pi-square.display";
 const MAX_DIAGNOSTIC_CHARS = 500;
@@ -723,7 +723,7 @@ export default function registerDisplayBuiltins(
    *  enabled, the parent write definition is constructed from Pi's public
    *  factory with the anchored write operation injected through its supported
    *  filesystem-operation seam, so the write joins the same queue-then-lock
-   *  protocol as replace and the child writes. Arbitrary execution wrappers
+   *  protocol as replace. Arbitrary execution wrappers
    *  remain forbidden; only this seam is used. */
   parentAnchoredWrite?: ParentAnchoredWrite,
 ): void {
@@ -769,7 +769,7 @@ export default function registerDisplayBuiltins(
       // factory-faithful (name, parameters, prompt, abort checks, success
       // wording, filesystem error semantics); only the supported filesystem
       // operations are injected so the write enters the same queue-then-lock
-      // boundary as anchored replace and the child writes. The narrow wrapper
+      // boundary as anchored replace. The narrow wrapper
       // only freezes the final target and carries call id/signal into that
       // seam; Pi's factory still owns queueing, checks, wording, and errors.
       anchoredReadEnabled && parentAnchoredWrite

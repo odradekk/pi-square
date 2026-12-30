@@ -53,12 +53,9 @@ const suites = [
   "display/ask-workflow.test.mjs",
   "display/ask-advanced-states.test.mjs",
   "display/prompt-manager-display.test.mjs",
-  "display/subagent-transcript.test.mjs",
-  "display/subagent-manager-display.test.mjs",
   "config.test.mjs",
   "core/workspace-path.test.mjs",
   "confirmation.test.mjs",
-  "input-surface.test.mjs",
   "native-prompt.test.mjs",
   "prompt-manager.test.mjs",
   "release/package.test.mjs",
@@ -90,10 +87,6 @@ const suites = [
   "web/library-search-docs-tools.test.mjs",
   "web/web-search-fetch-tools.test.mjs",
   "anchored-edit/run.mjs",
-  ...readdirSync(join(testsDir, "subagents"))
-    .filter((name) => name.endsWith(".test.mjs"))
-    .sort()
-    .map((name) => `subagents/${name}`),
 ];
 
 let failures = 0;

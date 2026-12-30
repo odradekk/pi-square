@@ -24,9 +24,8 @@ function makeInput(overrides = {}) {
     ],
     segments: [
       { id: "native-system", label: "Pi system prompt", category: "native", phase: "stable-prefix", text: "NATIVE".repeat(100), details: [{ label: "cwd", value: "/tmp" }], turnSeq: 1 },
-      { id: "subagents", label: "subagent catalog", category: "catalog", phase: "dynamic-suffix", text: "## Subagents", details: [{ label: "agents", value: "4" }], turnSeq: 1 },
     ],
-    promptOrder: ["native-system", "subagents"],
+    promptOrder: ["native-system"],
     systemPromptChars: 600,
     collapsedMessages: { rows: [], hiddenCount: 0, hiddenChars: 0, hiddenStart: -1 },
     totalMessageEntries: 0,
@@ -70,7 +69,7 @@ function makeMessagesInput(overrides = {}) {
   assert.match(text, /sys/, "minimal shows system chars");
   assert.match(text, /msg/, "minimal shows message chars");
   assert.match(text, /tok/, "minimal shows tokens");
-  assert.match(text, /phases 2/, "minimal shows phase count");
+  assert.match(text, /phases 1/, "minimal shows phase count");
   assert.match(text, /entries 2\/3/, "minimal shows LLM/total entries");
   // No newlines in minimal
   assert.equal(text.includes("\n"), false, "minimal is single line");
@@ -124,11 +123,11 @@ function makeMessagesInput(overrides = {}) {
 // ─── 5. Error state shows error rows in summary ───────────────────
 
 {
-  const input = makeMessagesInput({ errors: ["Empty prompt", "Stale catalog"] });
+  const input = makeMessagesInput({ errors: ["Empty prompt", "Malformed snapshot"] });
   const text = stripVTControlCharacters(renderSummary(input, plainTheme()));
   assert.match(text, /2 errors/, "header shows error count");
   assert.match(text, /│ +! Empty prompt/, "first error visible");
-  assert.match(text, /│ +! Stale catalog/, "second error visible");
+  assert.match(text, /│ +! Malformed snapshot/, "second error visible");
 }
 
 // ─── 6. Off mode returns null ─────────────────────────────────────

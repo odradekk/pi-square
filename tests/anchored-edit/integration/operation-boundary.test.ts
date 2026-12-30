@@ -14,7 +14,6 @@ import {
   writeEntryBarrier,
 } from "../../../src/anchored-edit/operations";
 import { createAnchoredReplaceToolDefinition } from "../../../src/anchored-edit/workspace-replace";
-import { createChildAnchoredWriteTool } from "../../../src/anchored-edit/child-write";
 import { PARENT_OWNER, loadAnchoredHashStore } from "../../../src/anchored-edit/workspace-support";
 import { anchoredStoreDir } from "../../../src/anchored-edit/paths";
 import { lockFilePath, __lockTestables } from "../../../src/anchored-edit/file-lock";
@@ -24,6 +23,17 @@ import { makeTestCtx, setupParentWrite, testSessionDir, withTempDir } from "../s
 import { spawnSync } from "node:child_process";
 
 const SAMPLE = "aaa\nbbb\nccc\n";
+
+/** A write definition under a non-parent owner, built exactly the way the
+ *  parent definition is: Pi's public write factory with the anchored write
+ *  session's injected filesystem operations. */
+function otherOwnerWrite(cwd: string, owner: string, autoRead: () => boolean) {
+  const session = createAnchoredWriteSession({ cwd, owner, sessionDir: testSessionDir(cwd), autoRead });
+  return {
+    session,
+    definition: session.wrapDefinition(createWriteToolDefinition(cwd, { operations: session.operations })),
+  };
+}
 
 function rowsOf(content: Array<{ type: string; text?: string }>): string[] {
   return content
@@ -382,8 +392,8 @@ describe("operation boundary — one queue-then-lock order for every writer (#26
     });
     const parentWrite = createWriteToolDefinition(cwd, { operations: writeSession.operations });
     const replace = createAnchoredReplaceToolDefinition(cwd, () => false, PARENT_OWNER, false);
-    const childWrite = createChildAnchoredWriteTool(cwd, "subagent_boundary", testSessionDir(cwd), () => false);
-    return { ctx, hashes, parentWrite, replace, childWrite, writeSession };
+    const { definition: otherWrite } = otherOwnerWrite(cwd, "other-owner-boundary", () => false);
+    return { ctx, hashes, parentWrite, replace, otherWrite, writeSession };
   };
 
   /** One-shot gate: resolves once the barrier function has been entered, and
@@ -453,12 +463,12 @@ describe("operation boundary — one queue-then-lock order for every writer (#26
     });
   });
 
-  it("child write first, replace queued behind: the replace validates against the written bytes (#264)", async () => {
-    await withTempDir("boundary-cw-replace-", async (cwd) => {
-      const { ctx, hashes, replace, childWrite } = await setup(cwd);
+  it("another owner's write first, replace queued behind: the replace validates against the written bytes (#264)", async () => {
+    await withTempDir("boundary-ow-replace-", async (cwd) => {
+      const { ctx, hashes, replace, otherWrite } = await setup(cwd);
       const gate = holdAt(writeBarrier);
 
-      const writePromise = childWrite.execute("w1", { path: "sample.txt", content: "child-written\n" }, undefined, undefined, ctx);
+      const writePromise = otherWrite.execute("w1", { path: "sample.txt", content: "other-written\n" }, undefined, undefined, ctx);
       expect(await gate.entered).toBe(join(cwd, "sample.txt"));
 
       const replacePromise = replace.execute(
@@ -469,17 +479,17 @@ describe("operation boundary — one queue-then-lock order for every writer (#26
       gate.release();
       await writePromise;
 
-      // The replace ran strictly after the child write: its anchors are gone
-      // from the written bytes and the refusal changed nothing.
+      // The replace ran strictly after the other owner's write: its anchors
+      // are gone from the written bytes and the refusal changed nothing.
       const replaced = await replacePromise;
       expect(replaced.details.status).toBe("warning");
-      expect(await readFile(join(cwd, "sample.txt"), "utf-8")).toBe("child-written\n");
+      expect(await readFile(join(cwd, "sample.txt"), "utf-8")).toBe("other-written\n");
     });
   });
 
-  it("replace first, child write queued behind: the child write lands after the committed replace (#264)", async () => {
-    await withTempDir("boundary-replace-cw-", async (cwd) => {
-      const { ctx, hashes, replace, childWrite } = await setup(cwd);
+  it("replace first, another owner's write queued behind: the write lands after the committed replace (#264)", async () => {
+    await withTempDir("boundary-replace-ow-", async (cwd) => {
+      const { ctx, hashes, replace, otherWrite } = await setup(cwd);
       let releaseReplace!: () => void;
       const replaceEntered = new Promise<string>((resolveEntered) => {
         replaceBarrier.beforeCommit = (info) => {
@@ -495,48 +505,49 @@ describe("operation boundary — one queue-then-lock order for every writer (#26
       );
       expect(await replaceEntered).toBe(join(cwd, "sample.txt"));
 
-      const writePromise = childWrite.execute("w1", { path: "sample.txt", content: "child\n" }, undefined, undefined, ctx);
+      const writePromise = otherWrite.execute("w1", { path: "sample.txt", content: "other\n" }, undefined, undefined, ctx);
       releaseReplace();
       const replaced = await replacePromise;
       const writeResult = await writePromise;
 
       expect(replaced.details.metrics?.classification).toBe("applied");
       expect(textOf(writeResult.content)).toContain("Successfully wrote");
-      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued child write lands after the replace").toBe("child\n");
+      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued write lands after the replace").toBe("other\n");
     });
   });
 
-  it("parent write first, child write queued behind: the child write lands after (#264)", async () => {
-    await withTempDir("boundary-pw-cw-", async (cwd) => {
-      const { ctx, parentWrite, childWrite } = await setup(cwd);
+  it("parent write first, another owner's write queued behind: the write lands after (#264)", async () => {
+    await withTempDir("boundary-pw-ow-", async (cwd) => {
+      const { ctx, parentWrite, otherWrite } = await setup(cwd);
 
-      // Both writes enter the same per-file mutation queue, so the child
-      // deterministically lands after the parent without a timing assumption.
+      // Both writes enter the same per-file mutation queue, so the other
+      // owner's write deterministically lands after the parent without a
+      // timing assumption.
       const parentPromise = parentWrite.execute("w1", { path: "sample.txt", content: "parent\n" }, undefined, undefined, ctx);
-      const childPromise = childWrite.execute("w1-child", { path: "sample.txt", content: "child\n" }, undefined, undefined, ctx);
+      const otherPromise = otherWrite.execute("w1-other", { path: "sample.txt", content: "other\n" }, undefined, undefined, ctx);
       await parentPromise;
-      const childResult = await childPromise;
+      const otherResult = await otherPromise;
 
-      expect(textOf(childResult.content)).toContain("Successfully wrote");
-      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued child write lands after the parent write").toBe("child\n");
+      expect(textOf(otherResult.content)).toContain("Successfully wrote");
+      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued write lands after the parent write").toBe("other\n");
     });
   });
 
-  it("child write first, parent write queued behind: the parent write lands after (#264)", async () => {
-    await withTempDir("boundary-cw-pw-", async (cwd) => {
-      const { ctx, parentWrite, childWrite } = await setup(cwd);
+  it("another owner's write first, parent write queued behind: the parent write lands after (#264)", async () => {
+    await withTempDir("boundary-ow-pw-", async (cwd) => {
+      const { ctx, parentWrite, otherWrite } = await setup(cwd);
       const gate = holdAt(writeBarrier);
 
-      const childPromise = childWrite.execute("w1", { path: "sample.txt", content: "child\n" }, undefined, undefined, ctx);
+      const otherPromise = otherWrite.execute("w1", { path: "sample.txt", content: "other\n" }, undefined, undefined, ctx);
       expect(await gate.entered).toBe(join(cwd, "sample.txt"));
 
       const parentPromise = parentWrite.execute("w1-parent", { path: "sample.txt", content: "parent\n" }, undefined, undefined, ctx);
       gate.release();
-      await childPromise;
+      await otherPromise;
       const parentResult = await parentPromise;
 
       expect(textOf(parentResult.content)).toContain("Successfully wrote");
-      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued parent write lands after the child write").toBe("parent\n");
+      expect(await readFile(join(cwd, "sample.txt"), "utf-8"), "the queued parent write lands after the other owner's write").toBe("parent\n");
     });
   });
 });
@@ -1097,8 +1108,8 @@ describe("operation boundary — cancellation during the lock wait (#264 P1)", (
     });
   });
 
-  it("a child write's aborted lock wait reports E_FILE_LOCKED without writing the file", async () => {
-    await withTempDir("boundary-cancel-cwrite-", async (cwd) => {
+  it("a non-parent owner's write aborted lock wait reports E_FILE_LOCKED without writing the file", async () => {
+    await withTempDir("boundary-cancel-owrite-", async (cwd) => {
       const path = join(cwd, "sample.txt");
       await writeFile(path, SAMPLE, "utf-8");
 
@@ -1110,7 +1121,7 @@ describe("operation boundary — cancellation during the lock wait (#264 P1)", (
         const operations = await import("../../../src/anchored-edit/operations");
         const writeSession = operations.createAnchoredWriteSession({
           cwd,
-          owner: "subagent_cancel",
+          owner: "other_owner_cancel",
           sessionDir: testSessionDir(cwd),
           autoRead: () => true,
         });
@@ -1362,11 +1373,11 @@ describe("operation boundary — the locked target is the I/O target (#264 P1)",
     });
   });
 
-  it("child write: a symlink retargeted inside the boundary cannot redirect the commit", async () => {
-    await withTempDir("boundary-freeze-cwrite-", async (cwd) => {
+  it("another owner's write: a symlink retargeted inside the boundary cannot redirect the commit", async () => {
+    await withTempDir("boundary-freeze-owrite-", async (cwd) => {
       const fixture = await symlinkFixture(cwd);
       const ctx = makeTestCtx(cwd);
-      const childWrite = createChildAnchoredWriteTool(cwd, "subagent_freeze", testSessionDir(cwd), () => true);
+      const { definition: otherWrite } = otherOwnerWrite(cwd, "other_owner_freeze", () => true);
       let releaseWrite!: () => void;
       const entered = new Promise<string>((resolveEntered) => {
         writeBarrier.beforeWrite = (info) => {
@@ -1376,14 +1387,14 @@ describe("operation boundary — the locked target is the I/O target (#264 P1)",
         };
       });
 
-      const writePromise = childWrite.execute("w1", { path: "link.txt", content: "child-frozen\n" }, undefined, undefined, ctx);
+      const writePromise = otherWrite.execute("w1", { path: "link.txt", content: "other-frozen\n" }, undefined, undefined, ctx);
       expect(await entered).toBe(fixture.canonical);
       await retargetToDecoy(cwd);
       releaseWrite();
       const written = await writePromise;
 
       expect(textOf(written.content)).toContain("Successfully wrote");
-      expect(await readFile(fixture.canonical, "utf-8")).toBe("child-frozen\n");
+      expect(await readFile(fixture.canonical, "utf-8")).toBe("other-frozen\n");
       expect(await readFile(fixture.decoy, "utf-8")).toBe("WRONG\n");
     });
   });
@@ -1612,11 +1623,11 @@ describe("operation boundary — the canonical factory argument survives a mid-q
     });
   });
 
-  it("child write: the canonical factory target serializes with the queue holder and keeps its appendix", async () => {
-    await withTempDir("r5-queue-freeze-child-", async (cwd) => {
+  it("another owner's write: the canonical factory target serializes with the queue holder and records its appendix", async () => {
+    await withTempDir("r5-queue-freeze-owner-", async (cwd) => {
       const fixture = await symlinkFixture(cwd);
       const ctx = makeTestCtx(cwd);
-      const childWrite = createChildAnchoredWriteTool(cwd, "subagent_r5", testSessionDir(cwd), () => true);
+      const { definition: otherWrite, session: otherWriteSession } = otherOwnerWrite(cwd, "other_owner_r5", () => true);
 
       const queueTarget = { canonicalPath: fixture.canonical, opKey: fixture.canonical };
       let releaseQueue!: () => void;
@@ -1636,7 +1647,7 @@ describe("operation boundary — the canonical factory argument survives a mid-q
           return new Promise<void>((resolveRelease) => { releaseEntry = resolveRelease; });
         };
       });
-      const writePromise = childWrite.execute("w1", { path: "link.txt", content: "child-frozen\n" }, undefined, undefined, ctx);
+      const writePromise = otherWrite.execute("w1", { path: "link.txt", content: "other-frozen\n" }, undefined, undefined, ctx);
       expect(await entryResolved).toBe(fixture.canonical);
       await retargetToDecoy(cwd);
       releaseEntry();
@@ -1644,8 +1655,8 @@ describe("operation boundary — the canonical factory argument survives a mid-q
       const written = await writePromise;
 
       expect(textOf(written.content)).toContain("Successfully wrote");
-      expect(textOf(written.content)).toContain("Auto-read");
-      expect(await readFile(fixture.canonical, "utf-8")).toBe("child-frozen\n");
+      expect(otherWriteSession.takeOutcome("w1")?.appendix).toContain("Auto-read");
+      expect(await readFile(fixture.canonical, "utf-8")).toBe("other-frozen\n");
       expect(await readFile(fixture.decoy, "utf-8")).toBe("WRONG\n");
     });
   });

@@ -5,7 +5,6 @@ import jiti from "jiti";
 const load = jiti(import.meta.url, { moduleCache: false });
 const {
   createPromptManagerSnapshot,
-  inheritedSystemCore,
   nativePromptMetadata,
 } = await load("../src/prompt-manager/snapshot.ts");
 
@@ -34,59 +33,26 @@ assert.deepEqual(metadata, {
   skills: 1,
   cwd: "/project",
 });
-assert.equal(inheritedSystemCore(event), "CORE\n\nAPPEND");
 
 const nativeSystemPrompt = "NATIVE PREFIX\nwith Pi formatting\n";
 const snapshot = createPromptManagerSnapshot({
   currentTurn: 4,
   nativeSystemPrompt,
   metadata,
-  subagentCatalog: {
-    id: "subagents",
-    label: "subagent catalog",
-    category: "catalog",
-    phase: "dynamic-suffix",
-    text: "DYNAMIC CATALOG",
-    details: [{ label: "agents", value: "4" }],
-    turnSeq: 4,
-  },
 });
-assert.equal(snapshot.systemPrompt, `${nativeSystemPrompt}\n\nDYNAMIC CATALOG`);
-assert.equal(snapshot.systemPrompt.slice(0, nativeSystemPrompt.length), nativeSystemPrompt);
-assert.deepEqual(snapshot.promptOrder, ["native-system", "subagents"]);
-assert.deepEqual(snapshot.segments.map((segment) => segment.phase), ["stable-prefix", "dynamic-suffix"]);
+assert.equal(snapshot.systemPrompt, nativeSystemPrompt, "the snapshot keeps the native prompt unchanged");
+assert.deepEqual(snapshot.promptOrder, ["native-system"]);
+assert.deepEqual(snapshot.segments.map((segment) => segment.id), ["native-system"]);
+assert.deepEqual(snapshot.segments.map((segment) => segment.phase), ["stable-prefix"]);
 assert.equal(snapshot.errors.length, 0);
 
-const noCatalog = createPromptManagerSnapshot({
-  currentTurn: 1,
-  nativeSystemPrompt,
-  metadata,
-  subagentCatalog: {
-    id: "subagents",
-    label: "subagent catalog",
-    category: "catalog",
-    phase: "dynamic-suffix",
-    text: "",
-    turnSeq: 1,
-  },
-});
-assert.equal(noCatalog.systemPrompt, nativeSystemPrompt, "empty dynamic content must not alter the native prompt");
-
-const stale = createPromptManagerSnapshot({
+const emptyPrompt = createPromptManagerSnapshot({
   currentTurn: 2,
   nativeSystemPrompt: "",
   metadata,
-  subagentCatalog: {
-    id: "subagents",
-    label: "subagent catalog",
-    category: "catalog",
-    phase: "dynamic-suffix",
-    text: "catalog",
-    turnSeq: 1,
-  },
 });
-assert.equal(stale.errors.length, 2);
-assert.equal(stale.systemPrompt.includes("diagnostics"), false, "diagnostics must never alter the provider prompt");
+assert.equal(emptyPrompt.errors.length, 1);
+assert.equal(emptyPrompt.systemPrompt.includes("diagnostics"), false, "diagnostics must never alter the provider prompt");
 
 const rendered = renderSummary({
   tools: [{ name: "api_key=tool-secret" }],
@@ -131,10 +97,7 @@ assert.doesNotMatch(rendered, /tool-secret|label-secret|detail-secret|error-secr
     on() {},
     getAllTools() { return []; },
   };
-  registerPromptManager(pi, {
-    buildSubagentCatalog: () => ({ id: "subagents", label: "subagent catalog", category: "catalog", phase: "dynamic-suffix", text: "", turnSeq: 1 }),
-    setInheritedSystemCore() {},
-  });
+  registerPromptManager(pi);
 
   const contextCommand = commands.get("context");
   assert.ok(contextCommand, "the /context command is registered");

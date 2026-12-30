@@ -26,7 +26,6 @@ const { DEFAULT_CONFIG } = await load("../../src/core/config.ts");
 const { DisplayRuntime } = await load("../../src/display/runtime.ts");
 const { decorateInternalTool } = await load("../../src/display/internal-adapters.ts");
 const { decorateBuiltinDefinition } = await load("../../src/display/builtins.ts");
-const { decorateSubagentTool } = await load("../../src/subagents/display-adapter.ts");
 
 const root = join(import.meta.dirname, "..", "..");
 const themeModulePath = pathToFileURL(join(
@@ -112,12 +111,6 @@ const EXPECTED_TITLES = {
   ssh: "SSH",
   todo: "Tasks",
   ask: "Questions",
-  submit_memory: "Memory submit",
-  read_memory_source: "Memory source",
-  delegate_subagent: "Subagent",
-  resume_subagent: "Resume",
-  wait_subagent: "Wait",
-  abort_subagent: "Abort",
 };
 
 // ─── C1: every catalog tool renders a sentence-case title ───────────
@@ -138,9 +131,7 @@ const EXPECTED_TITLES = {
       };
     const decorated = BUILTIN_FACTORIES[entry.name]
       ? decorateBuiltinDefinition(definition, TMP, () => runtime)
-      : entry.family === "agent"
-        ? decorateSubagentTool(definition, () => runtime)
-        : decorateInternalTool(definition, () => runtime);
+      : decorateInternalTool(definition, () => runtime);
     // Complete arguments, execution not started → a quiet fallback marker.
     const call = decorated.renderCall({}, plainTheme, makeCtx({}, {}, { executionStarted: false }));
     const header = stripVTControlCharacters(call.render(120)[0] ?? "");
@@ -314,11 +305,11 @@ const EXPECTED_TITLES = {
 
   // Compact tier drops the duration by default.
   const compact = fitHeaderRow(
-    { marker: "●", title: "Subagent", target: "explorer", right: "4.0s" },
+    { marker: "●", title: "Command", target: "echo hi", right: "4.0s" },
     63,
   );
   assert.equal(compact.right, undefined, "compact drops the duration");
-  assert.equal(compact.target, "explorer", "compact keeps the natural title and target");
+  assert.equal(compact.target, "echo hi", "compact keeps the natural title and target");
 
   // A path target is elided in the middle and keeps its file name.
   const pathTarget = fitHeaderRow(
@@ -491,8 +482,8 @@ const EXPECTED_TITLES = {
       qualifiers: ["truncated"], durationMs: 1250, rows: [{ text: "60 lines" }], truncated: true,
     },
     {
-      version: 1, tool: "delegate_subagent", family: "agent", lifecycle: "running",
-      title: "Subagent", target: "explorer", qualifiers: ["cancelling", "partial"], durationMs: 4000,
+      version: 1, tool: "todo", family: "workflow", lifecycle: "running",
+      title: "Tasks", target: "action", qualifiers: ["cancelling", "partial"], durationMs: 4000,
     },
   ];
   for (const description of scenarios) {

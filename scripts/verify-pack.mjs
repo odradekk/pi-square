@@ -7,7 +7,7 @@ if (!Array.isArray(packs) || packs.length !== 1) {
 }
 
 const pack = packs[0];
-const allowedRoots = new Set(["src", "subagents", "themes"]);
+const allowedRoots = new Set(["src", "themes"]);
 const allowedFiles = new Set([
   "CHANGELOG.md",
   "LICENSE",
@@ -22,8 +22,6 @@ const requiredFiles = [
   "package.json",
   "src/index.ts",
   "src/display-api.ts",
-  "subagents/example_profile.yaml",
-  "subagents/schema-reference.md",
 ];
 const paths = new Set(pack.files.map((file) => file.path));
 

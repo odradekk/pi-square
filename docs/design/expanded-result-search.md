@@ -1,7 +1,7 @@
 # Search Expanded Results
 
 Scope: `grep`
-Parent tools: yes. Child-capable: yes with existing role restrictions.
+Parent tools: yes.
 Primary family contract: query and location are the first-level identity; content excerpts are evidence, not raw dumps.
 
 ## Shared search grammar

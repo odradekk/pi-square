@@ -1,6 +1,6 @@
 # `web_fetch`
 
-**Family:** remote · **Scope:** parent and child · **Owner:**
+**Family:** remote · **Scope:** parent only · **Owner:**
 `src/web/tools/web-fetch.ts`, rendered by `src/display/remote-adapters.ts`
 
 **Status:** Implemented.

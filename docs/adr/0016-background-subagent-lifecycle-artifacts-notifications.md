@@ -1,8 +1,14 @@
 ---
-status: accepted
+status: superseded by ADR-0019
 ---
 
 # Background-only subagent lifecycle, V4 run artifacts, and V5 notifications
+
+> Status note: ADR-0019 retires Subagents completely, so this decision is
+> superseded in full: the background lifecycle, V4 run artifacts, V5
+> notifications, the roster, the transcript overlay, and the
+> `wait_subagent`/`abort_subagent` result ownership are removed with the
+> feature. This file remains as the historical record.
 
 > Status note: since #303 the compact subagent status row this ADR referenced
 > is retired. Subagent observability now publishes through the session-scoped

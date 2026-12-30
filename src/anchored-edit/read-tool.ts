@@ -8,10 +8,7 @@ type GenericDefinition = ToolDefinition<any, any, any>;
  * the factory result content, the tool parameters, the resolved working
  * directory of the executing session, and the executing session's persistent
  * session directory ("" for a non-persisted session, which makes the anchor
- * store fall back to its throwaway temp area). Child compositions ignore the
- * passed value and substitute the parent session's directory captured at
- * assembly time, because a child session's own directory is its artifacts
- * directory, not the workspace session directory.
+ * store fall back to its throwaway temp area).
  */
 export type ReadContentTransform = (
   content: ReadModelContent,
@@ -39,9 +36,9 @@ const NATIVE_PATH_GUIDELINE =
   "Anchored read accepts the same paths as Pi's built-in read, including absolute, ~, and ../ paths outside the workspace.";
 
 /**
- * Appends the anchored-read prompt guidelines to a read definition. Shared by
- * the parent override and the child anchored read so the two surfaces carry
- * the same evidence rules and the same native-path guideline (#185, #186).
+ * Appends the anchored-read prompt guidelines to the parent read override, so
+ * the surface carries the anchored evidence rules and the native-path
+ * guideline (#185).
  */
 export function withAnchoredReadGuidelines(definition: GenericDefinition): GenericDefinition {
   return {
@@ -57,8 +54,7 @@ export function withAnchoredReadGuidelines(definition: GenericDefinition): Gener
 /**
  * Wraps a Pi read definition so the factory executes the read, then the shared
  * anchor transform rewrites the model content. The wrapper is renderer-free:
- * the parent display path and the child tool path both use it, so anchoring
- * stays one implementation.
+ * the parent display path uses it, so anchoring stays one implementation.
  *
  * @param fallbackCwd Directory used when the execution context provides no cwd.
  */

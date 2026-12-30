@@ -54,8 +54,6 @@ const requiredPackFiles = [
   "package.json",
   "src/index.ts",
   "src/display-api.ts",
-  "subagents/example_profile.yaml",
-  "subagents/schema-reference.md",
 ];
 const rejectedUnknownFile = spawnSync(
   process.execPath,

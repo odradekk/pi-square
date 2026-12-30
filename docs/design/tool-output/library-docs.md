@@ -1,6 +1,6 @@
 # `library_docs`
 
-**Family:** remote · **Scope:** parent and child · **Owner:**
+**Family:** remote · **Scope:** parent only · **Owner:**
 `src/web/tools/library-docs.ts`, rendered by `src/display/remote-adapters.ts`
 
 **Status:** Implemented.

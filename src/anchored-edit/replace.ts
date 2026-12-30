@@ -161,9 +161,9 @@ export interface PrepareOptions {
   /**
    * Forces the range-served verification even when the calling owner has no
    * served record for the path. A missing record then behaves as an empty set,
-   * so a child that names anchors it never read for itself is refused and
-   * receives the current range with fresh anchors. The parent leaves this off
-   * to preserve its existing edit-without-prior-read behaviour.
+   * so an owner that names anchors it never read for itself is refused and
+   * receives the current range with fresh anchors. The parent registration
+   * leaves this off to preserve its edit-without-prior-read behaviour.
    */
   requireServed?: boolean;
   /**

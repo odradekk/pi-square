@@ -20,8 +20,9 @@ import { normReq } from "./replace-normalize.ts";
 type WorkspaceReplaceDefinition = ToolDefinition<any, ReplaceDetails, unknown>;
 
 /**
- * Creates the parent-only anchored range replacement definition. The caller
- * applies the shared display adapter; this definition has no renderer fields.
+ * Creates the anchored range replacement definition the parent registration
+ * uses. The caller applies the shared display adapter; this definition has no
+ * renderer fields.
  * Execution is the integrated per-target operation boundary (#264): Pi's
  * per-file mutation queue, then the cross-process target lock, then pure
  * preparation, the filesystem commit, and the owner-scoped store publication
@@ -38,15 +39,12 @@ type WorkspaceReplaceDefinition = ToolDefinition<any, ReplaceDetails, unknown>;
  * @param owner Anchor-store owner the replace reads and writes under; defaults
  *   to the parent owner so existing records stay on the same owner.
  * @param requireServed Forces verification against the owner's served record
- *   even when the owner never read the file. Used by child replaces so a child
- *   cannot edit a region it was never shown; the parent leaves it off.
+ *   even when the owner never read the file; the parent registration leaves it
+ *   off.
  * @param sessionDir Persistent session directory used to locate the anchor
  *   store (`<sessionDir>/anchored-edit/`). When undefined, the executing
- *   session's own directory is read from the execution context (the parent
- *   case). Child compositions pass the parent session's directory captured at
- *   assembly time, because a child session's own directory is its artifacts
- *   directory, not the workspace session directory. An empty value selects the
- *   throwaway temp-directory fallback for non-persisted sessions.
+ *   session's own directory is read from the execution context. An empty value
+ *   selects the throwaway temp-directory fallback for non-persisted sessions.
  */
 export function createAnchoredReplaceToolDefinition(
   fallbackCwd: string,

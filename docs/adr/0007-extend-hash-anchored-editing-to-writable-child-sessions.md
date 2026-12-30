@@ -1,8 +1,14 @@
 ---
-status: accepted
+status: superseded by ADR-0019
 ---
 
 # Extend hash-anchored editing to writable child sessions
+
+> Status note: ADR-0019 retires Subagents completely and with them the
+> writable child sessions this decision governs. The owner-scoped hash-store
+> schema recorded here stays in force for the parent session, and no store is
+> migrated or read under an old layout. This file remains as the historical
+> record of the extension.
 
 ADR-0005 made workspace-scoped hash-anchored editing the parent-session editing
 path and recorded that child sessions do not receive the anchored tools. Since

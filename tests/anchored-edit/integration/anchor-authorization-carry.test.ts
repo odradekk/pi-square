@@ -4,7 +4,6 @@ import { link, readFile, writeFile } from "fs/promises";
 import { join } from "path";
 import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createAnchoredReplaceToolDefinition } from "../../../src/anchored-edit/workspace-replace";
-import { createChildAnchoredReplaceTool } from "../../../src/anchored-edit/child-edit";
 import { PARENT_OWNER } from "../../../src/anchored-edit/workspace-support";
 import { withAnchoredReadTransform } from "../../../src/anchored-edit/read-tool";
 import { transformAnchoredReadContent } from "../../../src/anchored-edit/read-transform";
@@ -70,9 +69,9 @@ async function readAnchors(readTool: ReadTool, ctx: unknown, name: string): Prom
   return anchors;
 }
 
-/** The live anchored read under an arbitrary owner partition, exactly as the
- *  child read composition wires it (native factory + shared transform). */
-function childReadToolOf(cwd: string, owner: string): ReadTool {
+/** The live anchored read under an arbitrary owner partition (native factory
+ *  plus the shared transform). */
+function ownerReadToolOf(cwd: string, owner: string): ReadTool {
   return withAnchoredReadTransform(
     createReadToolDefinition(cwd),
     cwd,
@@ -454,7 +453,7 @@ describe("anchored authorization carry — conflict and fail-closed controls (#2
 });
 
 describe("anchored authorization carry — owner isolation (#299)", () => {
-  it("a parent mutation leaves a child owner's rows stale; a child mutation leaves the parent's stale; only the acting owner's survivors migrate", async () => {
+  it("a parent mutation leaves another owner's rows stale; that owner's mutation leaves the parent's stale; only the acting owner's survivors migrate", async () => {
     await withTempDir("carry-owner-", async (cwd) => {
       const path = join(cwd, "sample.txt");
       await writeFile(path, "a\nb\nc\n", "utf-8");
@@ -462,23 +461,24 @@ describe("anchored authorization carry — owner isolation (#299)", () => {
       const { readTool, editTool } = setupIntegrationTest(cwd);
       const anchors = await readAnchors(readTool, ctx, "sample.txt");
 
-      const childRead = childReadToolOf(cwd, "subagent-carry");
-      const childAnchors = await readAnchors(childRead, ctx, "sample.txt");
-      const childReplace = createChildAnchoredReplaceTool(cwd, "subagent-carry", testSessionDir(cwd));
+      const otherOwner = "other-owner-carry";
+      const otherRead = ownerReadToolOf(cwd, otherOwner);
+      const otherAnchors = await readAnchors(otherRead, ctx, "sample.txt");
+      const otherReplace = createAnchoredReplaceToolDefinition(cwd, () => true, otherOwner, true, testSessionDir(cwd));
 
       // Parent mutates; its own later mutation stays authorized…
       await expectApplied(await editTool.execute("p1", { path: "sample.txt", remove_from: anchors.get("b")!, remove_to: anchors.get("b")!, replacement_text: "B" }, undefined, undefined, ctx) as AnyResult);
       await expectApplied(await editTool.execute("p2", { path: "sample.txt", remove_from: anchors.get("c")!, remove_to: anchors.get("c")!, replacement_text: "C" }, undefined, undefined, ctx) as AnyResult);
-      // …while the child's untouched observed row went stale.
-      const childRefused = await childReplace.execute("c1", { path: "sample.txt", remove_from: childAnchors.get("a")!, remove_to: childAnchors.get("a")!, replacement_text: "A" }, undefined, undefined, ctx) as AnyResult;
-      expect(childRefused.details?.status).toBe("warning");
-      expect(["E_RANGE_STALE", "E_STALE_ANCHOR"]).toContain(childRefused.details?.errorCode);
+      // …while the other owner's untouched observed row went stale.
+      const otherRefused = await otherReplace.execute("c1", { path: "sample.txt", remove_from: otherAnchors.get("a")!, remove_to: otherAnchors.get("a")!, replacement_text: "A" }, undefined, undefined, ctx) as AnyResult;
+      expect(otherRefused.details?.status).toBe("warning");
+      expect(["E_RANGE_STALE", "E_STALE_ANCHOR"]).toContain(otherRefused.details?.errorCode);
       expect(await readFile(path, "utf-8")).toBe("a\nB\nC\n");
 
-      // A fresh child read repairs its partition, and the child's own
+      // A fresh read under that owner repairs its partition, and its own
       // follow-up mutation stays authorized…
-      const freshChild = await readAnchors(childRead, ctx, "sample.txt");
-      await expectApplied(await childReplace.execute("c2", { path: "sample.txt", remove_from: freshChild.get("a")!, remove_to: freshChild.get("a")!, replacement_text: "A" }, undefined, undefined, ctx) as AnyResult);
+      const freshOther = await readAnchors(otherRead, ctx, "sample.txt");
+      await expectApplied(await otherReplace.execute("c2", { path: "sample.txt", remove_from: freshOther.get("a")!, remove_to: freshOther.get("a")!, replacement_text: "A" }, undefined, undefined, ctx) as AnyResult);
       expect(await readFile(path, "utf-8")).toBe("A\nB\nC\n");
       // …while the parent's previously observed row went stale.
       const parentRefused = await editTool.execute("p3", { path: "sample.txt", remove_from: anchors.get("a")!, remove_to: anchors.get("a")!, replacement_text: "X" }, undefined, undefined, ctx) as AnyResult;
@@ -488,18 +488,18 @@ describe("anchored authorization carry — owner isolation (#299)", () => {
     });
   });
 
-  it("sibling child owners do not inherit each other's transitions", async () => {
+  it("sibling owners do not inherit each other's transitions", async () => {
     await withTempDir("carry-siblings-", async (cwd) => {
       const path = join(cwd, "sample.txt");
       await writeFile(path, "a\nb\nc\n", "utf-8");
       const ctx = makeTestCtx(cwd);
-      const one = createChildAnchoredReplaceTool(cwd, "subagent-one", testSessionDir(cwd));
-      const two = createChildAnchoredReplaceTool(cwd, "subagent-two", testSessionDir(cwd));
-      const oneAnchors = await readAnchors(childReadToolOf(cwd, "subagent-one"), ctx, "sample.txt");
-      const twoAnchors = await readAnchors(childReadToolOf(cwd, "subagent-two"), ctx, "sample.txt");
+      const one = createAnchoredReplaceToolDefinition(cwd, () => true, "owner-one", true, testSessionDir(cwd));
+      const two = createAnchoredReplaceToolDefinition(cwd, () => true, "owner-two", true, testSessionDir(cwd));
+      const oneAnchors = await readAnchors(ownerReadToolOf(cwd, "owner-one"), ctx, "sample.txt");
+      const twoAnchors = await readAnchors(ownerReadToolOf(cwd, "owner-two"), ctx, "sample.txt");
 
       await expectApplied(await one.execute("o1", { path: "sample.txt", remove_from: oneAnchors.get("b")!, remove_to: oneAnchors.get("b")!, replacement_text: "B" }, undefined, undefined, ctx) as AnyResult);
-      // The acting child's own follow-up stays authorized.
+      // The acting owner's own follow-up stays authorized.
       await expectApplied(await one.execute("o2", { path: "sample.txt", remove_from: oneAnchors.get("c")!, remove_to: oneAnchors.get("c")!, replacement_text: "C" }, undefined, undefined, ctx) as AnyResult);
       // The sibling's untouched observed row went stale.
       const refused = await two.execute("t1", { path: "sample.txt", remove_from: twoAnchors.get("a")!, remove_to: twoAnchors.get("a")!, replacement_text: "A" }, undefined, undefined, ctx) as AnyResult;

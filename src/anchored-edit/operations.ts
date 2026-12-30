@@ -40,8 +40,8 @@ import { errCode, visLines } from "./utils.ts";
  *
  * One coordinator owns target resolution, in-process queue participation,
  * cross-process exclusion, disk observation or mutation, and the matching
- * owner-scoped store transaction for parent and writable-child reads,
- * inserts, replaces, and writes. Tool integrations delegate canonicalization
+ * owner-scoped store transaction for anchored reads, inserts, replaces, and
+ * writes. Tool integrations delegate canonicalization
  * to this module and never implement lock files, queue ordering, filesystem
  * mechanics, cache ownership, or database transactions directly.
  *
@@ -747,9 +747,9 @@ export interface AutoReadRender {
  * Renders the bounded auto-read anchor appendix for one written file without
  * publishing anything: hash computation reads the store-owned snapshot cache
  * and never mutates it. The write operation inside the target boundary
- * publishes the returned pieces as one repository transaction, so the parent
- * write and every writable-child anchored write append byte-identical
- * anchors. Returns undefined when the target is not supported bounded UTF-8
+ * publishes the returned pieces as one repository transaction, so every
+ * anchored write appends byte-identical anchors. Returns undefined when the
+ * target is not supported bounded UTF-8
  * text (binary, image, oversized, non-regular); the caller then keeps the
  * native factory result unchanged.
  */
@@ -850,8 +850,7 @@ export interface AnchoredWriteSessionInput {
    * context, lock, store mutation, or recorded outcome — the
    * incomplete-surface write cannot be half-activated (#264). The parent
    * registration wires this to the full anchored surface (anchor store
-   * initialized and both built-in ownership checks won); writable-child
-   * compositions leave it unset.
+   * initialized and both built-in ownership checks won).
    */
   available?: () => boolean;
   /** Bounded lock-wait budget for the write's target boundary (default: the
@@ -860,11 +859,10 @@ export interface AnchoredWriteSessionInput {
 }
 
 /**
- * @internal Deterministic test seam for parent and child writes: awaited
- * inside the target boundary immediately before the
- * irreversible filesystem write, so tests can hold a write at the commit
- * point and prove ordering against other operations without sleeps.
- * Production never sets it.
+ * @internal Deterministic test seam for anchored writes: awaited inside the
+ * target boundary immediately before the irreversible filesystem write, so
+ * tests can hold a write at the commit point and prove ordering against other
+ * operations without sleeps. Production never sets it.
  */
 export const writeBarrier: {
   beforeWrite?: (info: { canonicalPath: string }) => Promise<void>;
@@ -879,8 +877,8 @@ const ANCHORED_STATE_NOTE =
 
 /**
  * Creates the write-side operation session for one acting owner. The parent
- * session shares one instance between the registered write definition and
- * the result-presentation handlers; each writable child creates its own.
+ * session shares one instance between the registered write definition and the
+ * result-presentation handlers.
  */
 export function createAnchoredWriteSession(input: AnchoredWriteSessionInput): AnchoredWriteSession {
   const outcomes = new Map<string, AnchoredWriteOutcome>();

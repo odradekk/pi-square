@@ -1,6 +1,6 @@
 # `bash`
 
-**Family:** execution · **Scope:** parent and child, non-Windows only ·
+**Family:** execution · **Scope:** parent only, non-Windows only ·
 **Owner:** `src/display/builtins.ts` (Pi built-in, decorated by
 `decorateBuiltinDefinition`)
 

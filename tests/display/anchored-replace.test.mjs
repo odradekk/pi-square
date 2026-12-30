@@ -322,8 +322,7 @@ try {
 
   // ── Native path authority (#185): the parent replace edits existing
   // external regular text files under the same validation, mutation queue,
-  // and the initiating workspace's canonical-target lock key. The child
-  // definition keeps the workspace-containment refusal until its own slice.
+  // and the initiating workspace's canonical-target lock key.
   const outside = join(root, "outside.txt");
   writeFileSync(outside, "outside\nexternal-middle\n", "utf8");
   const externalRead = await transformAnchoredReadContent(
@@ -390,23 +389,24 @@ try {
   );
   assert.equal(existsSync(join(root, "created-by-replace.txt")), false, "replace did not create the external file");
 
-  // #186: the child composition (requireServed, native paths) refuses a
-  // parent-served external anchor recoverably — the child must read the range
-  // itself — instead of refusing the external path.
+  // #186: a requireServed composition under another owner refuses a
+  // parent-served external anchor recoverably — it must read the range itself
+  // — instead of refusing the external path.
   {
-    const childComposition = createAnchoredReplaceToolDefinition(workspace, undefined, "subagent_child_probe", true, sessionDir);
-    const servedChildRead = await transformAnchoredReadContent(
+    const OTHER_OWNER = "require_served_probe";
+    const requireServedComposition = createAnchoredReplaceToolDefinition(workspace, undefined, OTHER_OWNER, true, sessionDir);
+    const servedOwnerRead = await transformAnchoredReadContent(
       [{ type: "text", text: "factory content" }],
       { path: "../outside.txt" },
       workspace,
-      "subagent_child_probe",
+      OTHER_OWNER,
       { sessionDir },
     );
-    const servedRow = readRows(servedChildRead).find((row) => row.text === "edited externally");
-    assert.ok(servedRow, "the child-surface read serves the external row");
-    // Name an anchor the parent served but this child never read.
-    const refusedChild = await childComposition.execute(
-      "replace-outside-child",
+    const servedRow = readRows(servedOwnerRead).find((row) => row.text === "edited externally");
+    assert.ok(servedRow, "the owner-scoped read serves the external row");
+    // Name an anchor the parent served but this owner never read.
+    const refusedOther = await requireServedComposition.execute(
+      "replace-outside-other",
       {
         path: "../outside.txt",
         remove_from: externalMiddle.hash,
@@ -417,27 +417,27 @@ try {
       undefined,
       { cwd: workspace },
     );
-    assert.equal(refusedChild.details.status, "warning", "the child external refusal is a completed warning");
+    assert.equal(refusedOther.details.status, "warning", "the requireServed refusal is a completed warning");
     assert.ok(
-      ["E_RANGE_STALE", "E_STALE_ANCHOR", "E_AMBIGUOUS_ANCHOR"].includes(refusedChild.details.errorCode),
-      `the child external refusal stays recoverable (${refusedChild.details.errorCode})`,
+      ["E_RANGE_STALE", "E_STALE_ANCHOR", "E_AMBIGUOUS_ANCHOR"].includes(refusedOther.details.errorCode),
+      `the requireServed refusal stays recoverable (${refusedOther.details.errorCode})`,
     );
     assert.equal(readFileSync(outside, "utf8"), "outside\nedited externally\n", "the refusal modifies nothing");
 
-    const childEdit = await childComposition.execute(
-      "replace-outside-child-served",
+    const otherEdit = await requireServedComposition.execute(
+      "replace-outside-other-served",
       {
         path: "../outside.txt",
         remove_from: servedRow.hash,
         remove_to: servedRow.hash,
-        replacement_text: "child edited",
+        replacement_text: "other owner edited",
       },
       undefined,
       undefined,
       { cwd: workspace },
     );
-    assert.equal(childEdit.details.status, undefined, "the child surface edits an external range it read itself");
-    assert.equal(readFileSync(outside, "utf8"), "outside\nchild edited\n", "the child edit applied");
+    assert.equal(otherEdit.details.status, undefined, "the owner edits an external range it read itself");
+    assert.equal(readFileSync(outside, "utf8"), "outside\nother owner edited\n", "the owner edit applied");
   }
 
   console.log("anchored replace integration tests: OK");

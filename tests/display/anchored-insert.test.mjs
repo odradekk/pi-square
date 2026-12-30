@@ -84,8 +84,6 @@ try {
   const entry = getCatalogEntry("insert");
   assert.ok(entry, "the display catalog has an insert entry");
   assert.equal(entry.family, "filesystem");
-  assert.equal(entry.parent, true);
-  assert.equal(entry.child, false);
   assert.ok(MUTATION_FAMILY_TOOLS.has("insert"), "insert belongs to the mutation family");
 
   const initialRead = await transformAnchoredReadContent(
