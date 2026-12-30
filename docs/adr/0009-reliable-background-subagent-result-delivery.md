@@ -1,8 +1,13 @@
 ---
-status: accepted
+status: superseded by ADR-0019
 ---
 
 # Reliable background subagent result delivery
+
+> Status note: ADR-0019 retires Subagents completely, so this decision is
+> superseded in full: the delivery core, its pending set, and the background
+> completion notifications are removed with the feature. This file remains as
+> the historical record.
 
 > Status note: ADR-0016 supersedes the portions of this decision that named
 > the terminal vocabulary (`done`/`error`) for delivered results and defined

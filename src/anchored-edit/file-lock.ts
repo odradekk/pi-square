@@ -8,8 +8,8 @@ import { identityOf, sameNodeIdentity, type FileIdentity } from "../core/safe-wr
 
 /**
  * Cross-process per-target exclusion used by every anchored operation —
- * parent and writable-child reads, replaces, and writes — so byte
- * observation or mutation and the matching owner-scoped store publication
+ * reads, replaces, inserts, and writes — so byte observation or mutation and
+ * the matching owner-scoped store publication
  * happen as one unit across every Pi session that shares the workspace lock
  * area. A second session editing the same file therefore comes under the
  * same discipline as a second agent in this session: it waits for the lock

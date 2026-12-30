@@ -6,33 +6,45 @@ import jiti from "jiti";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const load = jiti(import.meta.url, { moduleCache: false });
-const { isOwnedInputSurfaceActive, withOwnedInputSurface } = await load(
+const { withOwnedInputSurface } = await load(
   join(packageRoot, "src", "core", "input-surface.ts"),
 );
 
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
-test("the marker is inactive until an owned surface opens", () => {
-  assert.equal(isOwnedInputSurfaceActive(), false);
+test("the bracketed action runs and its value is returned", async () => {
+  const value = await withOwnedInputSurface(async () => 42);
+  assert.equal(value, 42);
 });
 
-test("the marker covers the modal's lifetime and nests", async () => {
-  await withOwnedInputSurface(async () => {
-    assert.equal(isOwnedInputSurfaceActive(), true);
-    await withOwnedInputSurface(async () => {
-      assert.equal(isOwnedInputSurfaceActive(), true, "nested modals stay marked");
+test("nested brackets await the inner action before returning", async () => {
+  const order = [];
+  const value = await withOwnedInputSurface(async () => {
+    order.push("outer");
+    return await withOwnedInputSurface(async () => {
+      order.push("inner");
+      return "inner value";
     });
-    assert.equal(isOwnedInputSurfaceActive(), true, "the outer modal keeps the marker");
   });
-  assert.equal(isOwnedInputSurfaceActive(), false);
+  assert.equal(value, "inner value");
+  assert.deepEqual(order, ["outer", "inner"]);
 });
 
-test("the marker releases on rejection and never drops below zero", async () => {
+test("a rejection propagates to the caller", async () => {
+  await assert.rejects(
+    withOwnedInputSurface(async () => {
+      throw new Error("modal failed");
+    }),
+    /modal failed/,
+  );
+});
+
+test("a later bracket still runs after a rejected one", async () => {
   await withOwnedInputSurface(async () => {
-    throw new Error("modal failed");
+    throw new Error("first failed");
   }).catch(() => {});
-  assert.equal(isOwnedInputSurfaceActive(), false, "a rejected modal releases the marker");
+  assert.equal(await withOwnedInputSurface(async () => "second"), "second");
 });
 
 let failed = 0;

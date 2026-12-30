@@ -1,5 +1,5 @@
 export type PromptManagerPhase = "stable-prefix" | "dynamic-suffix";
-export type PromptManagerCategory = "native" | "catalog";
+export type PromptManagerCategory = "native";
 
 export interface PromptManagerDetail {
   label: string;
@@ -7,7 +7,7 @@ export interface PromptManagerDetail {
 }
 
 export interface PromptManagerSegment {
-  id: "native-system" | "subagents";
+  id: "native-system";
   label: string;
   category: PromptManagerCategory;
   phase: PromptManagerPhase;

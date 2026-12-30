@@ -24,7 +24,7 @@ The redesign covers every renderer-owned operational surface:
 - Pi built-ins whose renderers are explicitly owned by pi-square;
 - third-party tools that explicitly opt in through the public display Adapter;
 - header, footer, extension status, todo widget, prompt manager, and display manager;
-- ask workflows, confirmation content, SSH masked-input content, and subagent manager, roster, notifications, and Config Guide.
+- ask workflows, confirmation content, and SSH masked-input content.
 
 It does not cover:
 
@@ -106,7 +106,7 @@ Loc: {cwd / branch / session}                 {context usage / window}
 {optional overflow statuses}
 ```
 
-The highest-priority short status may occupy an available right-side hint position. Multiple or long statuses use the conditional third line. Required user action, security warnings, and renderer-ownership diagnostics have fixed priorities and use their own state markers instead of a blanket warning marker. Subagent background activity is not a footer status: it renders in its own session-scoped roster (#303), one row per retained current-parent child. Pi's dock ends at the footer, so the roster renders through the footer's trailer slot (#410) — below the footer's own rows, separated by one blank line, and reserving nothing when no child is on it.
+The highest-priority short status may occupy an available right-side hint position. Multiple or long statuses use the conditional third line. Required user action, security warnings, and renderer-ownership diagnostics have fixed priorities and use their own state markers instead of a blanket warning marker.
 
 Narrow layouts retain the existing compact, regular, and wide responsive tiers and progressively omit low-priority footer details. No independent data polling or persisted usage accounting is introduced.
 
@@ -318,10 +318,6 @@ decision. They are not defects.
 - **Icons occupy up to four cells.** The symbol icons use one cell, while the
   `$ ❯`, `PS ❯`, and `λ ❯` execution prompts use up to four. Execution tools
   carry the prompt as their title, so the icon is never rendered twice.
-- **Background completion messages.** Pi owns the native success and error
-  message shell. Only the bounded result inside that shell uses this
-  specification, and it shares one description builder with the transcript
-  entry.
 
 ## Rejected alternatives
 

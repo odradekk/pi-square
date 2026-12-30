@@ -1,8 +1,13 @@
 ---
-status: accepted
+status: superseded by ADR-0019
 ---
 
 # Clear the subagent package layer and layer the configuration guide
+
+> Status note: ADR-0019 retires Subagents completely, so this decision is
+> superseded in full: the package layer, definition discovery, layered
+> overlays, and the `/subagent` configuration guide are removed with the
+> feature. This file remains as the historical record.
 
 pi-square removes the visible bundled `explorer`, `crawler`, and `generalist`
 definitions. The package layer of the subagent system now ships mechanism

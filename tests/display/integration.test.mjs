@@ -46,7 +46,6 @@ const stateMap = {
 const expectedRails = { pending: "●", partial: "●", success: "✓", warning: "!", error: "×", aborted: "·" };
 
 assert.equal(new Set(DISPLAY_CATALOG.map((entry) => entry.name)).size, DISPLAY_CATALOG.length);
-assert.ok(DISPLAY_CATALOG.every((entry) => entry.parent));
 
 for (const entry of DISPLAY_CATALOG) {
   for (const status of states) {
@@ -56,9 +55,9 @@ for (const entry of DISPLAY_CATALOG) {
       family: entry.family,
       ...stateMap[status],
       // Stand-in for the display title, capped at the longest title the
-      // adapter actually produces ("Resume subagent"). The raw catalog name is
-      // not a title any tool renders, and an 18-character one would shrink the
-      // header budget below anything production reaches.
+      // catalog produces ("Library search"). The raw catalog name is not a
+      // title any tool renders, and using it would shrink the header budget
+      // below anything production reaches.
       title: entry.name.toUpperCase().slice(0, 15),
       target: "src/target\x1b]0;owned\x07.ts",
       metadata: [{ label: "count", value: "12" }, { label: "api_key", value: "api_key=secret-value" }],

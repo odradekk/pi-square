@@ -8,7 +8,6 @@ interface PromptManagerSnapshotInput {
   currentTurn: number;
   nativeSystemPrompt: string;
   metadata: NativePromptMetadata;
-  subagentCatalog: PromptManagerSegment;
 }
 
 export function nativePromptMetadata(event: any, cwd: string): NativePromptMetadata {
@@ -61,28 +60,16 @@ export function createPromptManagerSnapshot(
     ],
     turnSeq: input.currentTurn,
   };
-  const subagentCatalog: PromptManagerSegment = {
-    ...input.subagentCatalog,
-    details: input.subagentCatalog.details?.map((detail) => ({ ...detail })),
-  };
-  const segments = [nativeSegment, subagentCatalog];
+  const segments = [nativeSegment];
   const errors: string[] = [];
 
   if (!input.nativeSystemPrompt) errors.push("Pi supplied an empty native system prompt");
-  if (subagentCatalog.turnSeq !== input.currentTurn) {
-    errors.push(`stale segment "subagents" - last built at turn ${subagentCatalog.turnSeq}, current turn ${input.currentTurn}`);
-  }
-
-  const suffix = subagentCatalog.text.trim();
-  const systemPrompt = suffix
-    ? `${input.nativeSystemPrompt}\n\n${suffix}`
-    : input.nativeSystemPrompt;
 
   return {
     currentTurn: input.currentTurn,
     segments,
-    promptOrder: ["native-system", "subagents"],
-    systemPrompt,
+    promptOrder: ["native-system"],
+    systemPrompt: input.nativeSystemPrompt,
     metadata: {
       ...input.metadata,
       contextFiles: [...input.metadata.contextFiles],

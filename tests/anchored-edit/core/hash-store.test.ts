@@ -545,18 +545,18 @@ describe("hash-store — schema versioning", () => {
       legacy.prepare("UPDATE meta SET value = '5' WHERE key = 'version'").run();
       legacy.close();
 
-      const [parent, child] = await Promise.all([
+      const [parent, other] = await Promise.all([
         loadHashStoreAt(path, "parent"),
-        loadHashStoreAt(path, "subagent_00000000-0000-4000-8000-000000000001"),
+        loadHashStoreAt(path, "other_owner_00000000-0000-4000-8000-000000000001"),
       ]);
       try {
         parent.upsertSnapshot("/parent.ts", contentChecksum("p\n"), 1, ["PAR"]);
-        child.upsertSnapshot("/child.ts", contentChecksum("c\n"), 1, ["CHD"]);
+        other.upsertSnapshot("/other.ts", contentChecksum("o\n"), 1, ["OTH"]);
         expect(parent.getSnapshot("/parent.ts", "p\n")).toEqual(["PAR"]);
-        expect(child.getSnapshot("/child.ts", "c\n")).toEqual(["CHD"]);
+        expect(other.getSnapshot("/other.ts", "o\n")).toEqual(["OTH"]);
       } finally {
         parent.release();
-        child.release();
+        other.release();
       }
 
       const entries = await readdir(configHome(home));

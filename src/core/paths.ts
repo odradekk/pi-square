@@ -1,9 +1,6 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-
-const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export interface WorkspaceBoundaryOptions {
   /** Retains callers that historically rejected a name beginning with "..". */
@@ -42,14 +39,6 @@ export function resolveWorkspacePath(
     absolutePath,
     isInsideWorkspace: isWithinWorkspace(workspaceRoot, absolutePath, options),
   };
-}
-
-export function getPackageRoot(): string {
-  return packageRoot;
-}
-
-export function getPackagePath(...segments: string[]): string {
-  return join(packageRoot, ...segments);
 }
 
 export function getAgentPath(...segments: string[]): string {

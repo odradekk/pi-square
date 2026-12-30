@@ -42,22 +42,6 @@ writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
   // extension takeover.
   compaction: { keepRecentTokens: 200 },
 }, null, 2) + "\n");
-// The package layer ships no delegatable roles (#334), so the catalog section
-// is exercised through an agent-layer definition the smoke session owns.
-mkdirSync(join(agentDir, "subagents"), { recursive: true });
-writeFileSync(join(agentDir, "subagents", "smoke-role.yaml"), [
-  "promptVersion: 2",
-  "name: smoke-role",
-  "description: >",
-  "  Smoke-test role proving agent-layer definitions reach the parent catalog.",
-  "tools:",
-  "  - read",
-  "  - grep",
-  "skills:",
-  "  - none",
-  "",
-].join("\n"), "utf8");
-
 const settingsManager = SettingsManager.create(cwd, agentDir);
 // noSkills suppresses the host's default skill discovery (Pi 0.84.2 always
 // auto-loads ~/.agents/skills); a package-contributed skill path still loads
@@ -86,9 +70,9 @@ try {
   assert.equal(paths[0], expectedExtensionPath);
 
   const expectedTools = [
-    "abort_subagent", "ask", "delegate_subagent", "insert",
-    "library_docs", "library_search", "replace", "resume_subagent",
-    "todo", "wait_subagent", "web_fetch", "web_search",
+    "ask", "insert",
+    "library_docs", "library_search", "replace",
+    "todo", "web_fetch", "web_search",
   ];
   const allToolNames = extensionsResult.runtime.getAllTools().map((tool) => tool.name).sort();
   const extensionTools = allToolNames.filter((name) => expectedTools.includes(name));
@@ -99,7 +83,7 @@ try {
 
   const commands = extensionsResult.runtime.getCommands().map((command) => command.name).sort();
   const extensionCommands = commands.filter((name) => !name.startsWith("skill:"));
-  assert.deepEqual(extensionCommands, ["context", "display", "prompt-manager", "subagent"]);
+  assert.deepEqual(extensionCommands, ["context", "display", "prompt-manager"]);
   assert.ok(!commands.includes("prompt-inspect"));
 
   const skills = resourceLoader.getSkills().skills;
@@ -122,9 +106,7 @@ try {
     },
   );
   const systemPrompt = promptPatch?.systemPrompt ?? "";
-  assert.equal(systemPrompt.slice(0, nativePrompt.length), nativePrompt);
-  assert.match(systemPrompt.slice(nativePrompt.length), /## Available YAML-defined subagents/);
-  assert.match(systemPrompt.slice(nativePrompt.length), /- smoke-role: Smoke-test role/);
+  assert.equal(systemPrompt, nativePrompt, "prompt composition keeps the native prompt unchanged");
   assert.equal(systemPrompt.includes("System environment:"), false);
 
   const toolByName = (name) => {

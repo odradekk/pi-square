@@ -37,7 +37,7 @@ Expanded output should provide:
 - Do not patch Pi user/assistant messages or private Pi APIs.
 - Do not reintroduce per-tool `renderCall`/`renderResult` bodies on runtime-independent definitions.
 - Do not make the public Adapter v1 dynamic or executable.
-- Do not expose raw subagent prompts, SSH secrets, provider keys, tool result payloads in activity summaries, or arbitrary third-party component trees.
+- Do not expose SSH secrets, provider keys, tool result payloads in activity summaries, or arbitrary third-party component trees.
 - Do not attempt full terminal emulator, full Markdown parser, or unbounded syntax-highlighting support in the shared runtime.
 
 ## Proposed internal model
@@ -55,7 +55,7 @@ Allowed internal section blocks are declarative and closed:
 - `paths`: bounded path hierarchy with file/directory markers.
 - `matches`: file/location/context excerpts with match emphasis where source details expose safe ranges.
 - `diff`: the existing authoritative/projected diff contract.
-- `activity`: the shared allowlisted subagent tool-call formatter.
+- `activity`: the shared allowlisted tool-call formatter.
 - `divider`: label-led rule.
 
 The exact internal version remains package-private. Public Adapter v1 does not gain these blocks in this iteration.
@@ -91,4 +91,4 @@ The existing smoke test must continue to verify production registration for ever
 - `docs/design/expanded-result-search.md` — `grep`.
 - `docs/design/expanded-result-execution.md` — `bash`, `pwsh`.
 - `docs/design/expanded-result-remote.md` — `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`.
-- `docs/design/expanded-result-workflow-agent.md` — `todo`, `ask`, `time`, `delegate_subagent`, `resume_subagent`, `wait_subagent`, `abort_subagent`.
+- `docs/design/expanded-result-workflow-agent.md` — `todo`, `ask`, `time`.

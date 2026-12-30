@@ -19,7 +19,7 @@ const {
 const { anchoredStoreDir } = await load("../../src/anchored-edit/paths.ts");
 const { shutdownHashStore } = await load("../../src/anchored-edit/hash-store.ts");
 
-const CHILD_OWNER = "child";
+const OTHER_OWNER = "other-owner";
 
 function textOf(content) {
   return content
@@ -62,8 +62,8 @@ try {
     "default project store owner is the parent",
   );
   assert.equal(
-    (await openStore(CHILD_OWNER)).owner,
-    CHILD_OWNER,
+    (await openStore(OTHER_OWNER)).owner,
+    OTHER_OWNER,
     "an explicit project store owner is honored",
   );
 
@@ -81,26 +81,27 @@ try {
     "parent read records served rows under the parent owner",
   );
 
-  // A child-owner read serves the same anchors and records them separately.
-  const childRead = await transformAnchoredReadContent(
+  // A read under another owner serves the same anchors and records them
+  // separately.
+  const otherRead = await transformAnchoredReadContent(
     [{ type: "text", text: "factory content" }],
     { path: "source.txt" },
     workspace,
-    CHILD_OWNER,
+    OTHER_OWNER,
     { sessionDir },
   );
-  const middle = readRows(childRead).find((row) => row.text === "middle");
-  assert.ok(middle, "child read serves anchored rows");
+  const middle = readRows(otherRead).find((row) => row.text === "middle");
+  assert.ok(middle, "the other-owner read serves anchored rows");
   assert.ok(
-    await servedFor(await openStore(CHILD_OWNER), source, "first\nmiddle\nlast\n"),
-    "read transform records served rows under the child owner",
+    await servedFor(await openStore(OTHER_OWNER), source, "first\nmiddle\nlast\n"),
+    "read transform records served rows under the other owner",
   );
 
-  // A child-owner replace records its post-edit rows only in the child
-  // partition (#187: replace is the only range-editing path; the undo store is
-  // gone, so served rows are the per-owner state).
-  const childReplace = createAnchoredReplaceToolDefinition(workspace, () => true, CHILD_OWNER, undefined, sessionDir);
-  const changed = await childReplace.execute(
+  // A replace under another owner records its post-edit rows only in that
+  // owner's partition (#187: replace is the only range-editing path; the undo
+  // store is gone, so served rows are the per-owner state).
+  const otherReplace = createAnchoredReplaceToolDefinition(workspace, () => true, OTHER_OWNER, undefined, sessionDir);
+  const changed = await otherReplace.execute(
     "replace-1",
     {
       path: "source.txt",
@@ -113,16 +114,16 @@ try {
     { cwd: workspace },
   );
   assert.equal(readFileSync(source, "utf8"), "first\nreplaced\nlast\n");
-  assert.equal(changed.details.status, undefined, "child replace applies without a warning");
-  const childServed = await servedFor(await openStore(CHILD_OWNER), source, "first\nreplaced\nlast\n");
-  assert.ok(childServed, "the child replace records post-edit rows under the child owner");
+  assert.equal(changed.details.status, undefined, "the other-owner replace applies without a warning");
+  const otherServed = await servedFor(await openStore(OTHER_OWNER), source, "first\nreplaced\nlast\n");
+  assert.ok(otherServed, "the other-owner replace records post-edit rows under that owner");
   const parentServed = await servedFor(await openStore(PARENT_OWNER), source, "first\nreplaced\nlast\n");
   const freshAnchor = changed.details.diff.match(/([A-Za-z0-9]{3})│replaced/)?.[1];
-  assert.ok(freshAnchor, "the child's fresh anchor is identified");
+  assert.ok(freshAnchor, "the acting owner's fresh anchor is identified");
   assert.equal(
     parentServed,
     undefined,
-    "the parent partition has no served rows for the child's new content version, so it cannot be credited with the child's fresh anchor",
+    "the parent partition has no served rows for the acting owner's new content version, so it cannot be credited with that owner's fresh anchor",
   );
 
   console.log("anchored owner partition tests: OK");

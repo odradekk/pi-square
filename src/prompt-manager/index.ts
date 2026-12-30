@@ -11,19 +11,13 @@ import {
 } from "./render";
 import {
   createPromptManagerSnapshot,
-  inheritedSystemCore,
   nativePromptMetadata,
 } from "./snapshot";
-import type { PromptManagerSegment, PromptManagerSnapshot } from "./types";
+import type { PromptManagerSnapshot } from "./types";
 
 const MESSAGES_HEAD_KEEP = 5;
 const MESSAGES_TAIL_KEEP = 5;
 const MODES: DisplayMode[] = ["off", "minimal", "summary", "verbose"];
-
-interface PromptManagerDependencies {
-  buildSubagentCatalog(cwd: string, turnSeq: number): PromptManagerSegment;
-  setInheritedSystemCore(systemPrompt: string | undefined): void;
-}
 
 function emptySnapshot(): PromptManagerSnapshot {
   return {
@@ -60,10 +54,7 @@ function charCount(value: string): number {
   return Array.from(value).length;
 }
 
-export default function registerPromptManager(
-  pi: ExtensionAPI,
-  dependencies: PromptManagerDependencies,
-): void {
+export default function registerPromptManager(pi: ExtensionAPI): void {
   let currentSnapshot = emptySnapshot();
   let pendingUserPrompt: { text: string; images?: unknown[] } | null = null;
   let displayMode: DisplayMode = "off";
@@ -118,7 +109,6 @@ export default function registerPromptManager(
     currentSnapshot = emptySnapshot();
     pendingUserPrompt = null;
     subturn = 0;
-    dependencies.setInheritedSystemCore(undefined);
   });
 
   pi.on("before_agent_start", async (event: any, ctx: any) => {
@@ -127,12 +117,10 @@ export default function registerPromptManager(
       ? { text: event.prompt, images: event.images }
       : null;
     const currentTurn = currentSnapshot.currentTurn + 1;
-    dependencies.setInheritedSystemCore(inheritedSystemCore(event));
     currentSnapshot = createPromptManagerSnapshot({
       currentTurn,
       nativeSystemPrompt: String(event?.systemPrompt ?? ""),
       metadata: nativePromptMetadata(event, ctx.cwd),
-      subagentCatalog: dependencies.buildSubagentCatalog(ctx.cwd, currentTurn),
     });
     return { systemPrompt: currentSnapshot.systemPrompt };
   });

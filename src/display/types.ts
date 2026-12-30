@@ -106,8 +106,7 @@ export type DisplayFamily =
   | "search"
   | "execution"
   | "remote"
-  | "workflow"
-  | "agent";
+  | "workflow";
 
 export const DISPLAY_FAMILIES: readonly DisplayFamily[] = [
   "filesystem",
@@ -115,7 +114,6 @@ export const DISPLAY_FAMILIES: readonly DisplayFamily[] = [
   "execution",
   "remote",
   "workflow",
-  "agent",
 ];
 
 

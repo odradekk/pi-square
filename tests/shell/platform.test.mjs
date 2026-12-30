@@ -4,7 +4,6 @@ import jiti from "jiti";
 
 const packageRoot = resolve(import.meta.dirname, "..", "..");
 const load = jiti(import.meta.url, { moduleCache: false });
-const { resolveSubagentTools } = await load(resolve(packageRoot, "src", "subagents", "tool-policy.ts"));
 const { default: registerShellTools } = await load(resolve(packageRoot, "src", "shell", "index.ts"));
 
 function createPi(active = []) {
@@ -81,56 +80,6 @@ async function emit(runtime, name, event, ctx = {}) {
     await emit(runtime, "tool_call", { toolName: "pwsh", input: { command: "Write-Host no" } }),
     { block: true, reason: "pwsh is available only on Windows; use bash instead" },
   );
-}
-
-{
-  const linux = resolveSubagentTools({ tools: ["read", "shell"], extensionTools: ["rg"] }, "linux");
-  assert.deepEqual(linux.builtInTools, ["read", "bash"]);
-  assert.deepEqual(linux.extensionTools, ["rg"]);
-  assert.deepEqual(linux.persistedTools, ["read", "shell"]);
-  assert.deepEqual(linux.persistedExtensionTools, ["rg"]);
-  assert.deepEqual(linux.errors, []);
-
-  const windows = resolveSubagentTools({ tools: ["read", "shell"], extensionTools: ["rg"] }, "win32");
-  assert.deepEqual(windows.builtInTools, ["read"]);
-  assert.deepEqual(windows.extensionTools, ["rg", "pwsh"]);
-  assert.deepEqual(windows.persistedTools, ["read", "shell"]);
-  assert.deepEqual(windows.persistedExtensionTools, ["rg"]);
-  assert.deepEqual(windows.errors, []);
-}
-
-{
-  const defaultWindows = resolveSubagentTools({}, "win32");
-  assert.ok(!defaultWindows.builtInTools.includes("bash"));
-  assert.ok(defaultWindows.extensionTools.includes("pwsh"));
-  assert.ok(defaultWindows.persistedTools.includes("shell"));
-
-  const migrated = resolveSubagentTools({ tools: ["read", "bash"], extensionTools: ["pwsh", "rg"] }, "win32");
-  assert.deepEqual(migrated.builtInTools, ["read"]);
-  assert.deepEqual(migrated.extensionTools, ["rg", "pwsh"]);
-  assert.deepEqual(migrated.persistedTools, ["read", "shell"]);
-  assert.deepEqual(migrated.persistedExtensionTools, ["rg"]);
-  assert.deepEqual(migrated.errors, []);
-
-  const migratedDefault = resolveSubagentTools({
-    tools: ["read", "bash", "edit", "write", "grep", "find", "ls"],
-    extensionTools: [],
-  }, "win32");
-  assert.deepEqual(migratedDefault.builtInTools, ["read", "edit", "write", "grep", "find", "ls"]);
-  assert.deepEqual(migratedDefault.extensionTools, ["pwsh"]);
-  assert.ok(migratedDefault.persistedTools.includes("shell"));
-  assert.deepEqual(migratedDefault.errors, []);
-}
-
-{
-  const wrongWindows = resolveSubagentTools({ tools: ["bash"], extensionTools: [] }, "win32");
-  assert.match(wrongWindows.errors.join(" "), /bash.*unavailable on Windows/i);
-
-  const wrongLinux = resolveSubagentTools({ tools: ["read"], extensionTools: ["pwsh"] }, "linux");
-  assert.match(wrongLinux.errors.join(" "), /pwsh.*only on Windows/i);
-
-  const misplaced = resolveSubagentTools({ tools: ["read"], extensionTools: ["shell"] }, "linux");
-  assert.match(misplaced.errors.join(" "), /shell.*tools/i);
 }
 
 console.log("shell platform policy tests: OK");

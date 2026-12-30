@@ -26,7 +26,6 @@
   ],
   "files": [
     "src",
-    "subagents",
     "themes",
     "CHANGELOG.md",
     "LICENSE",

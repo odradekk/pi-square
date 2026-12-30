@@ -1,6 +1,6 @@
 # `ssh`
 
-**Family:** remote · **Scope:** parent only, never exposed to child sessions ·
+**Family:** remote · **Scope:** parent only ·
 **Owner:** `src/ssh/tool.ts`, rendered by `src/display/remote-adapters.ts`
 
 **Status:** Implemented.
@@ -215,4 +215,3 @@ never enter a row, a detail, a log, or an artifact.
 
 - Full-screen terminal emulation, automatic reconnect, SFTP, jump hosts,
   proxies, and forwarding.
-- Exposing `ssh` to child sessions.

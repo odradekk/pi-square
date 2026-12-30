@@ -78,8 +78,6 @@ const expectedTools = [
   "ssh",
   // pi-square workflow
   "todo", "ask",
-  // pi-square agent
-  "delegate_subagent", "resume_subagent", "wait_subagent", "abort_subagent",
 ];
 for (const name of expectedTools) {
   assert.ok(getCatalogEntry(name), `expected tool '${name}' must be in catalog`);
@@ -87,24 +85,6 @@ for (const name of expectedTools) {
 assert.equal(allNames.length, expectedTools.length, `catalog has ${allNames.length} tools, expected ${expectedTools.length}`);
 assert.equal(getCatalogEntry("pwsh").title, "PowerShell", "catalog owns the canonical operational title");
 assert.ok(DISPLAY_CATALOG.every((entry) => entry.title.trim().length > 0), "every catalog entry has a title");
-
-// ── Parent/child availability ────────────────────────────────────────
-
-const parentOnly = allNames.filter((n) => {
-  const e = getCatalogEntry(n);
-  return e.parent && !e.child;
-});
-// replace, insert, ssh, todo, ask, delegate_subagent, resume_subagent, wait_subagent, abort_subagent are parent-only
-assert.ok(parentOnly.includes("replace"), "replace must be parent-only");
-assert.ok(parentOnly.includes("insert"), "insert must be parent-only");
-assert.ok(parentOnly.includes("ssh"), "ssh must be parent-only");
-assert.ok(parentOnly.includes("todo"), "todo must be parent-only");
-assert.ok(parentOnly.includes("ask"), "ask must be parent-only");
-assert.ok(parentOnly.includes("delegate_subagent"), "delegate_subagent must be parent-only");
-assert.ok(parentOnly.includes("resume_subagent"), "resume_subagent must be parent-only");
-assert.ok(parentOnly.includes("wait_subagent"), "wait_subagent must be parent-only");
-assert.ok(parentOnly.includes("abort_subagent"), "abort_subagent must be parent-only");
-assert.equal(parentOnly.length, 9, `expected 9 parent-only tools, got ${parentOnly.length}`);
 
 // ── Platform shell ownership ─────────────────────────────────────────
 
@@ -217,10 +197,10 @@ assert.equal(MOTION_FULL_INTERVAL_MS, 120);
 assert.equal(MOTION_REDUCED_INTERVAL_MS, 1_000);
 assert.equal(RUNNING_PULSE_PERIOD_MS, 1_600);
 
-// ── Six families ─────────────────────────────────────────────────────
+// ── Five families ────────────────────────────────────────────────────
 
-assert.equal(DISPLAY_FAMILIES.length, 6);
-assert.deepEqual([...DISPLAY_FAMILIES], ["filesystem", "search", "execution", "remote", "workflow", "agent"]);
+assert.equal(DISPLAY_FAMILIES.length, 5);
+assert.deepEqual([...DISPLAY_FAMILIES], ["filesystem", "search", "execution", "remote", "workflow"]);
 
 // ── catalogFamilyFor helper ──────────────────────────────────────────
 

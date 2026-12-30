@@ -19,8 +19,6 @@ const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   insert: ["path", "anchor", "direction", "lines"],
   ask: ["questions"],
   todo: ["action", "id", "ids", "advance"],
-  delegate_subagent: ["agent", "task", "cwd", "model", "thinkingLevel", "context"],
-  resume_subagent: ["id", "task", "context"],
 });
 
 const TARGET_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
@@ -28,7 +26,6 @@ const TARGET_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze
   ssh: ["operation"], web_search: ["queries"], web_fetch: ["urls"], library_search: ["libraryName"],
   library_docs: ["libraryId"], replace: ["path"], insert: ["path"],
   ask: [], todo: ["action"],
-  delegate_subagent: ["agent"], resume_subagent: ["id"],
 });
 
 /** Target fields that hold a local filesystem path and follow C2. */
@@ -81,7 +78,6 @@ function metadataForArgs(name: string, args: unknown): DisplayMetadataEntry[] {
     if (!Object.hasOwn(source, key) || source[key] === undefined) return [];
     if (name === "ssh" && key === "prompt") return [{ label: key, value: "secure input requested", tone: "warning" as const }];
     if ((name === "bash" || name === "pwsh") && key === "command") return [];
-    if ((name === "delegate_subagent" || name === "resume_subagent") && key === "task") return [];
     if (name === "ask" && key === "questions") {
       return [{ label: "questions", value: String(Array.isArray(source[key]) ? source[key].length : 0) }];
     }
@@ -108,7 +104,6 @@ function targetFor(name: string, args: unknown, cwd: string): { value?: string; 
 function callPreview(name: string, args: unknown): string | undefined {
   const source = record(args);
   if ((name === "bash" || name === "pwsh") && typeof source.command === "string") return source.command;
-  if ((name === "delegate_subagent" || name === "resume_subagent") && typeof source.task === "string") return source.task;
   return undefined;
 }
 

@@ -1,7 +1,7 @@
 # Remote Expanded Results
 
 Scope: `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`
-Parent tools: all five. Child availability follows the existing catalog: `ssh` remains parent-only.
+Parent tools: all five.
 Primary family contract: remote identity and provenance first, bounded remote content second, failures and retries explicit.
 
 ## Shared remote grammar

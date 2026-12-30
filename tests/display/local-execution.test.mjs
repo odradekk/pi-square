@@ -7,7 +7,6 @@ const load = jiti(import.meta.url, { moduleCache: false });
 const { DEFAULT_CONFIG } = await load("../../src/core/config.ts");
 const { DisplayRuntime } = await load("../../src/display/runtime.ts");
 const { decorateInternalTool } = await load("../../src/display/internal-adapters.ts");
-const { createChildTools } = await load("../../src/tool-catalog.ts");
 
 const theme = {
   fg(_token, text) { return String(text); },
@@ -110,10 +109,10 @@ for (const [name, args, expected] of [
   }
 }
 
-const dynamic = decorateInternalTool(definition("delegate_subagent"), () => runtime);
+const dynamic = decorateInternalTool(definition("grep"), () => runtime);
 const result = { content: [{ type: "text", text: "dynamic preview" }], details: { returned: 1 } };
-assert.match(dynamic.renderResult(result, { expanded: true, isPartial: false }, theme, context({ agent: "explorer", task: "x" }, { expanded: true })).render(80).join("\n"), /dynamic preview/, "expanded shows the preview content");
-assert.doesNotMatch(dynamic.renderResult(result, { expanded: false, isPartial: false }, theme, context({ agent: "explorer", task: "x" })).render(80).join("\n"), /dynamic preview/, "collapsed hides the preview payload");
+assert.match(dynamic.renderResult(result, { expanded: true, isPartial: false }, theme, context({ pattern: "x" }, { expanded: true })).render(80).join("\n"), /dynamic preview/, "expanded shows the preview content");
+assert.doesNotMatch(dynamic.renderResult(result, { expanded: false, isPartial: false }, theme, context({ pattern: "x" })).render(80).join("\n"), /dynamic preview/, "collapsed hides the preview payload");
 runtime.dispose();
 const summaryConfig = structuredClone(DEFAULT_CONFIG);
 summaryConfig.display = {
@@ -121,8 +120,5 @@ summaryConfig.display = {
   agent: { path: "/agent/config/pi-square.json", config: { tools: { web_search: { resultMode: "summary" } } } },
 };
 
-for (const child of createChildTools(["web_search", "library_docs"]).definitions) {
-  assert.notEqual(child.renderShell, "self", `${child.name} child construction stays independent of parent runtime`);
-}
 runtime.dispose();
 console.log("display local/execution migration tests: OK");

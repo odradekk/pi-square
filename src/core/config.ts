@@ -63,7 +63,6 @@ const DisplayFamiliesSchema = Type.Object({
   execution: Type.Optional(DisplayOverlaySchema),
   remote: Type.Optional(DisplayOverlaySchema),
   workflow: Type.Optional(DisplayOverlaySchema),
-  agent: Type.Optional(DisplayOverlaySchema),
 }, { additionalProperties: false });
 
 const DisplayLayerPartSchema = Type.Object({
