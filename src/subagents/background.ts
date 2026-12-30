@@ -370,7 +370,7 @@ export function cancelBackgroundJobs(input: {
       job.details.phase = "cancelling";
       job.updatedAt = now();
       job.abortReason = reason;
-      job.abortController.abort();
+      job.abortController.abort(reason);
       details.canceled.push(snapshot(job));
       changed = true;
       continue;
@@ -408,9 +408,22 @@ function startBackgroundLifecycle(input: {
   state: BackgroundState;
   job: BackgroundJob;
   operation: SubagentOperation;
-  execute: (onUpdate: (details: SubagentRunDetails) => void) => Promise<{ details: SubagentRunDetails }>;
+  execute: (onUpdate: (details: SubagentRunDetails, terminal: boolean) => void) => Promise<{ details: SubagentRunDetails }>;
 }): void {
   const { state, job } = input;
+  // Publish the terminal status and its result in the same turn as the
+  // session's final write. No later abort or await can change that decision.
+  const finish = (details: SubagentRunDetails) => {
+    job.details = details;
+    job.updatedAt = now();
+    if (jobWasAborted(job) && details.phase !== "aborted") {
+      ensureAbortedDetails(job, job.abortReason || DEFAULT_CANCEL_REASON);
+    }
+    job.status = terminalStatusFromPhase(job.details.phase);
+    deliverCompletion(state, job);
+    compactFinishedJobs(state);
+    emitChange(state);
+  };
   void (async () => {
     if (jobWasAborted(job)) {
       ensureAbortedDetails(job, job.abortReason || job.details.error || DEFAULT_CANCEL_REASON);
@@ -428,43 +441,19 @@ function startBackgroundLifecycle(input: {
     job.details.timeline.push({ kind: "status", text: "background subagent job started" });
     emitChange(state);
 
-    const result = await input.execute((details) => {
+    const result = await input.execute((details, terminal) => {
+      if (terminal) return finish(details);
       if (jobWasAborted(job)) return;
       job.details = details;
       job.updatedAt = now();
       emitChange(state);
     });
-    job.details = result.details;
-    job.updatedAt = now();
-
-    if (jobWasAborted(job)) {
-      job.status = "aborted";
-      ensureAbortedDetails(job, job.abortReason || job.details.error || DEFAULT_CANCEL_REASON);
-      compactFinishedJobs(state);
-      emitChange(state);
-      // A waiter that already claimed this run owns its aborted outcome.
-      deliverCompletion(state, job);
-      return;
-    }
-
-    job.status = terminalStatusFromPhase(result.details.phase);
-    compactFinishedJobs(state);
-    emitChange(state);
-    deliverCompletion(state, job);
+    // A runner that returns without a terminal update still needs publication.
+    if (job.status === "running" || job.status === "cancelling") finish(result.details);
   })().catch((error) => {
+    // The runner can still reject during lease cleanup after publication.
+    if (job.status !== "running" && job.status !== "cancelling") return;
     const message = error instanceof Error ? error.message : String(error);
-    job.updatedAt = now();
-    if (jobWasAborted(job)) {
-      job.status = "aborted";
-      ensureAbortedDetails(job, job.abortReason || job.details.error || DEFAULT_CANCEL_REASON);
-      compactFinishedJobs(state);
-      emitChange(state);
-      // A waiter that already claimed this run owns its aborted outcome.
-      deliverCompletion(state, job);
-      return;
-    }
-
-    job.status = "failed";
     const failure = normalizeSubagentError(error, {
       operation: input.operation,
       id: job.id,
@@ -475,9 +464,7 @@ function startBackgroundLifecycle(input: {
     job.details.durationMs = job.details.endedAt - job.details.startedAt;
     job.details.liveText = "";
     job.details.timeline = [...job.details.timeline, { kind: "error", text: message, isError: true }];
-    compactFinishedJobs(state);
-    emitChange(state);
-    deliverCompletion(state, job);
+    finish(job.details);
   });
 }
 

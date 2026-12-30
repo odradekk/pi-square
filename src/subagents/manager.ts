@@ -215,26 +215,28 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
-/**
- * Active background jobs of the current parent session only. Background jobs
- * survive a session replacement in-process, so without this filter the
- * manager would list — and offer Cancel for — runs owned by an earlier parent
- * session, exactly the runs `wait_subagent` and `abort_subagent` treat as
- * foreign.
- */
+function isActiveJobStatus(status: BackgroundJobSnapshot["status"]): boolean {
+  return status === "queued" || status === "running" || status === "cancelling";
+}
+
+// Earlier parents' jobs may survive session replacement. Only the current
+// parent should see their active children or be able to cancel them.
 function activeJobs(state: SubagentRuntimeState, parentSessionId: string): BackgroundJobSnapshot[] {
   return listBackgroundJobs(state.background).filter((job) => (
-    (job.status === "queued" || job.status === "running" || job.status === "cancelling")
+    isActiveJobStatus(job.status)
     && job.details.lastParentSessionId === parentSessionId
   ));
 }
 
 function snapshot(state: SubagentRuntimeState, parentSessionId: string): ManagerSnapshot {
+  const running = activeJobs(state, parentSessionId);
   const session = listParentSessionRuns(parentSessionId);
   return {
-    running: activeJobs(state, parentSessionId),
+    running,
     session,
-    activeSessionIds: session.filter((run) => isRunLeaseActive(run.id)).map((run) => run.id),
+    activeSessionIds: session
+      .filter((run) => running.some((job) => job.id === run.id) || isRunLeaseActive(run.id))
+      .map((run) => run.id),
     undeliveredIds: state.background.delivery.pendingIds(),
     claimedIds: state.background.delivery.pendingIds().filter((id) => state.background.delivery.isClaimed(id)),
     definitions: [...state.registry.definitions].sort((a, b) => a.name.localeCompare(b.name)),
@@ -391,6 +393,11 @@ function createProductionServices(
       };
     },
     deleteHistory(id) {
+      // A resume can queue while the confirmation is open, before it has a lease.
+      const job = state.background.jobs.get(id);
+      if (job && isActiveJobStatus(job.status)) {
+        return { ok: false, message: `Cannot delete ${shortId(id)} while ${job.status}.` };
+      }
       try {
         deleteParentSessionRun(parentSessionId, id, ctx.sessionManager?.getSessionDir?.() ?? "");
         // Deleting the history states that this result is no longer wanted, so
@@ -677,6 +684,12 @@ export class SubagentManager implements Component, Focusable {
   }
 
   private confirmHistoryDelete(run: SubagentRunDetails): void {
+    this.refreshData();
+    if (this.runIsActive(run)) {
+      this.flash = { kind: "error", text: `Cannot delete ${shortId(run.id)} while active.` };
+      this.tui.requestRender();
+      return;
+    }
     this.openReview({
       eyebrow: "SESSION / DELETE",
       title: `Delete history ${shortId(run.id)}?`,
@@ -1077,7 +1090,7 @@ export class SubagentManager implements Component, Focusable {
     if (this.tab() === "running") return "enter cancel · ←/→ tabs · esc close";
     if (this.tab() === "session") {
       return this.runIsActive(this.selectedRun())
-        ? "resume unavailable while active · f fresh · d delete history · ←/→ tabs · esc close"
+        ? "resume unavailable while active · f fresh · ←/→ tabs · esc close"
         : "enter resume · f fresh · d delete history · ←/→ tabs · esc close";
     }
     return "enter edit · n new · h hide/show · d delete overlay · ←/→ tabs · esc close";

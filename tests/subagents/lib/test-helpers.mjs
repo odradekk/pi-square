@@ -22,7 +22,6 @@ const load = jiti(import.meta.url, {
   alias: {
     "./session": helperPath,
     "./tool": helperPath,
-    "@earendil-works/pi-tui": helperPath,
   },
 });
 const loadTool = jiti(import.meta.url, {
@@ -31,7 +30,6 @@ const loadTool = jiti(import.meta.url, {
     "./render": helperPath,
     "./session": helperPath,
     "./status": helperPath,
-    "@earendil-works/pi-tui": helperPath,
   },
 });
 

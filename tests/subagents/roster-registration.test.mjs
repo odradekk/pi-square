@@ -61,9 +61,9 @@ function uiContext({ sessionId, sessionDir }) {
 }
 
 test("session replacement tears down and restarts the roster before any await", async () => {
-  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-registration-"));
-  process.env.PI_AGENT_DIR = join(root, "agent");
+  process.env.PI_CODING_AGENT_DIR = join(root, "agent");
   try {
     // Stands in for a mounted footer so publications are countable.
     let publications = 0;
@@ -104,8 +104,8 @@ test("session replacement tears down and restarts the roster before any await", 
     assert.equal(second.inputUnsubscribed(), true, "shutdown unsubscribes the roster input listener");
   } finally {
     bindFooterRender(undefined);
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });

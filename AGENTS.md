@@ -54,6 +54,8 @@ Dispatching a `ready-for-agent` ticket to a worktree agent, accepting the pull r
 
 ## Rules and Constraints
 
+- Use Pi's `getAgentDir()` for subagent state and `PI_CODING_AGENT_DIR` for isolated test fixtures. Never infer the state root from the installation path. Treat history deletion as a competing run operation: recheck the live job at confirmation, take the same activity lease as resume, verify parent ownership under the lease, then rename the directory before recursive removal. Refusal must preserve pending results and claims.
+- Only the current run's final reply can supply its answer. Resolve cancellation before the final write, then publish the terminal job and its result synchronously before releasing the lease. Check every wait claim on each wake, even if an earlier child is still running. Test tool errors through Pi's execution loop: Pi 0.84.2 ignores `isError` on resolved tool results unless a `tool_result` hook sets the flag.
 - Keep anchored survivor authorization inside the store-owned publication boundary. `publishMutation` accepts structural before/after snapshots plus the replace consumed interval or insert boundary/empty-initialization evidence, derives survivors itself, intersects them with rows served for the exact prior checksum, and advances every currently resolvable hard-link alias already known to the acting owner in one transaction while preserving each alias's own stable hash mapping. Callers must never nominate survivor hashes; other owners, whole-file writes, external changes, and failed publications remain stale until a fresh read.
 
 - Preserve the Node.js 24 and Pi 0.84.2 runtime contract unless the change explicitly updates compatibility and documentation.

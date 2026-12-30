@@ -99,7 +99,7 @@ function jobFixture(idValue, status, createdAt, role, overrides = {}) {
 
 /** Writes one child's native artifacts so the pager reads real session files. */
 function writeChildArtifacts(root, idValue) {
-  process.env.PI_AGENT_DIR = root;
+  process.env.PI_CODING_AGENT_DIR = root;
   const artifactsDir = ensureArtifactsDir(idValue);
   const sessionFile = join(artifactsDir, "session.jsonl");
   const header = { type: "session", version: 3, id: `native-${idValue}`, timestamp: "2025-01-01T00:00:00Z", cwd: "/tmp/project" };
@@ -152,8 +152,8 @@ function appendSessionLine(sessionFile, entry) {
  */
 function lifecycleHarness({ columns = 80, rows = 30, tuiMode = "regular", idle = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-lifecycle-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
 
   // A faithful stand-in for Pi's extension event chain: registrations append
   // (one extension may add several handlers per event) and emitInput runs
@@ -462,8 +462,8 @@ function lifecycleHarness({ columns = 80, rows = 30, tuiMode = "regular", idle =
     mainInput,
     get inputUnsubscribed() { return inputUnsubscribed; },
     cleanup() {
-      if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-      else process.env.PI_AGENT_DIR = previousAgentDir;
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -1408,8 +1408,8 @@ test("the viewer's own teardown never aborts children or resets delivery", async
 
 test("teardown cancels a pending coalesced repaint and never repaints afterwards", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-lifecycle-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     writeChildArtifacts(root, id(1));
     // Timer seam that keeps cancelled entries for inspection: firing the
@@ -1527,16 +1527,16 @@ test("teardown cancels a pending coalesced repaint and never repaints afterwards
     for (const listener of state.listeners) listener();
     assert.ok(rosterLines().length > 0, "the new session's terminal rows start visible");
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("structural changes render immediately and cancel the pending coalesced repaint", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-lifecycle-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     writeChildArtifacts(root, id(1));
     // Timer seam with a manually advanced clock: the coalesce window edge is
@@ -1628,8 +1628,8 @@ test("structural changes render immediately and cancel the pending coalesced rep
 
     controller.stop();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1640,8 +1640,8 @@ test("repaint scheduling binds before the overlay so a broken view listener cann
   // the overlay binds its view listener, so a broken overlay listener must
   // never starve the repaint scheduling that follows it.
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-lifecycle-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
   const proto = viewerModule.ChildTranscriptOverlay.prototype;
   const original = proto.onTranscriptChange;
   proto.onTranscriptChange = function broken() {
@@ -1718,8 +1718,8 @@ test("repaint scheduling binds before the overlay so a broken view listener cann
     controller.stop();
   } finally {
     proto.onTranscriptChange = original;
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1731,8 +1731,8 @@ test("a real background terminal order shows the final content exactly once", as
   // pending; the queued completion must confirm against its own persisted
   // occurrence instead of duplicating.
   const root = mkdtempSync(join(tmpdir(), "pi-square-roster-lifecycle-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = root;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
   try {
     const { sessionFile } = writeChildArtifacts(root, id(1));
     const renders = { count: 0 };
@@ -1811,8 +1811,8 @@ test("a real background terminal order shows the final content exactly once", as
 
     controller.stop();
   } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });

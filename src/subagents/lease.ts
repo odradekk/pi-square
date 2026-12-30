@@ -74,9 +74,8 @@ function removeLeaseIfOwner(leaseFile: string, owner: LeaseOwner): boolean {
   return true;
 }
 
-function installLeaseAtomically(id: string, owner: LeaseOwner): void {
+function installLeaseAtomically(id: string, leaseFile: string, owner: LeaseOwner): void {
   const artifactsDir = artifactsDirFor(id);
-  const leaseFile = leaseFileFor(id);
   const temporary = join(artifactsDir, `.lease-${owner.pid}-${owner.token}.tmp`);
   try {
     writeFileSync(temporary, JSON.stringify(owner, null, 2), { encoding: "utf8", flag: "wx" });
@@ -91,7 +90,10 @@ function installLeaseAtomically(id: string, owner: LeaseOwner): void {
 }
 
 export function tryAcquireRunLease(id: string): LeaseAcquireResult {
-  const leaseFile = leaseFileFor(id);
+  return acquireLease(id, leaseFileFor(id), 0);
+}
+
+function acquireLease(id: string, leaseFile: string, depth: number): LeaseAcquireResult {
   const owner: LeaseOwner = {
     token: randomUUID(),
     pid: process.pid,
@@ -101,7 +103,7 @@ export function tryAcquireRunLease(id: string): LeaseAcquireResult {
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      installLeaseAtomically(id, owner);
+      installLeaseAtomically(id, leaseFile, owner);
       let released = false;
       return {
         acquired: true,
@@ -111,9 +113,7 @@ export function tryAcquireRunLease(id: string): LeaseAcquireResult {
           release() {
             if (released) return;
             released = true;
-            const current = readOwner(leaseFile);
-            if (current?.token !== owner.token) return;
-            removeLeaseFile(leaseFile);
+            removeLeaseIfOwner(leaseFile, owner);
           },
         },
       };
@@ -131,7 +131,17 @@ export function tryAcquireRunLease(id: string): LeaseAcquireResult {
       if (!existing || processIsAlive(existing)) {
         return { acquired: false, ...(existing ? { owner: existing } : {}) };
       }
-      removeLeaseIfOwner(leaseFile, existing);
+      // A delete and a resume can both observe the same dead owner. Only
+      // one may recheck and unlink it, or the other could unlink its successor.
+      // A crashed reclaimer uses the same protocol, with bounded nesting.
+      if (depth >= 3 || !/^[a-zA-Z0-9-]{1,80}$/.test(existing.token)) return { acquired: false };
+      const guard = acquireLease(id, join(artifactsDirFor(id), `.reclaim-${existing.token}`), depth + 1);
+      if (!guard.acquired) return { acquired: false };
+      try {
+        removeLeaseIfOwner(leaseFile, existing);
+      } finally {
+        guard.lease.release();
+      }
     }
   }
 
@@ -148,9 +158,8 @@ export function isRunLeaseActive(id: string): boolean {
   const leaseFile = leaseFileFor(id);
   if (!existsSync(leaseFile)) return false;
   const owner = readOwner(leaseFile);
-  if (!owner) return true;
-  if (processIsAlive(owner)) return true;
-  return !removeLeaseIfOwner(leaseFile, owner);
+  // Only acquisition reclaims a stale lease; a status read must not race it.
+  return !owner || processIsAlive(owner);
 }
 
 export const __testables = {

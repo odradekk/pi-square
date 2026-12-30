@@ -23,7 +23,7 @@ test("extension startup contains no automatic artifact cleanup", () => {
 
 test("old valid artifact directories remain discoverable", () => {
   const agentRoot = root();
-  process.env.PI_AGENT_DIR = agentRoot;
+  process.env.PI_CODING_AGENT_DIR = agentRoot;
   try {
     const dir = join(agentRoot, "state", "subagents", ID);
     mkdirSync(dir, { recursive: true });

@@ -291,9 +291,11 @@ async function awaitClaimedResults(input: {
         const job = state.background.jobs.get(id);
         if (!job) return { kind: "lost", id };
         if (
-          job.status !== "completed" && job.status !== "failed" && job.status !== "aborted"
-        ) { complete = false; break; }
-        if (!claim.result(id)) { complete = false; break; }
+          (job.status !== "completed" && job.status !== "failed" && job.status !== "aborted")
+          || !claim.result(id)
+        ) {
+          complete = false;
+        }
       }
       if (complete) return undefined;
 

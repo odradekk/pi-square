@@ -15,6 +15,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dropChildPartition } from "../anchored-edit/partitions";
 import { subagentsStateRoot } from "./agent-paths";
 import { createSubagentError, normalizeSubagentError, SubagentError } from "./errors";
+import { tryAcquireRunLease, type LeaseAcquireResult } from "./lease";
 import { openChildSessionFile, sameFileIdentity, type SessionFileIo, type SessionFilePathStat } from "./session-file";
 import type { SubagentRunDetails } from "./run-types";
 
@@ -227,20 +228,59 @@ export function listParentSessionRuns(parentSessionId: string): SubagentRunDetai
     .sort((a, b) => b.startedAt - a.startedAt);
 }
 
-export function deleteParentSessionRun(parentSessionId: string, id: string, sessionDir?: string): void {
-  assertValidSubagentId(id, "persistence");
-  const details = tryReadRunState(artifactsDirFor(id));
-  if (!details || (details.originParentSessionId !== parentSessionId && details.lastParentSessionId !== parentSessionId)) {
+export function deleteParentSessionRun(
+  parentSessionId: string,
+  id: string,
+  sessionDir?: string,
+  io = { renameSync, rmSync },
+): void {
+  const artifactsDir = artifactsDirFor(id);
+  const notFound = () => createSubagentError({
+    code: "SUBAGENT_NOT_FOUND",
+    message: `Subagent '${id}' does not belong to the current parent session.`,
+    operation: "delete",
+    id,
+    retryable: false,
+  });
+
+  // A lease is installed inside the run directory. A missing run is not
+  // a lease write failure, and a symlink is not a run directory.
+  if (!lstatSync(artifactsDir, { throwIfNoEntry: false })?.isDirectory()) throw notFound();
+  let leaseResult: LeaseAcquireResult;
+  try {
+    leaseResult = tryAcquireRunLease(id);
+  } catch (error) {
+    if (!existsSync(artifactsDir)) throw notFound();
+    throw error;
+  }
+
+  if (!leaseResult.acquired) {
     throw createSubagentError({
-      code: "SUBAGENT_NOT_FOUND",
-      message: `Subagent '${id}' does not belong to the current parent session.`,
+      code: "SUBAGENT_ACTIVE",
+      message: `Subagent '${id}' is active and cannot be deleted while running.`,
       operation: "delete",
       id,
-      retryable: false,
+      retryable: true,
+      suggestedAction: "Wait for the active run to finish, or cancel it before deleting history.",
     });
   }
+
+  let renamed = false;
   try {
-    withTransientFsRetries(() => rmSync(artifactsDirFor(id), { recursive: true, force: true }));
+    const details = tryReadRunState(artifactsDir);
+    if (!details || (details.originParentSessionId !== parentSessionId && details.lastParentSessionId !== parentSessionId)) {
+      throw notFound();
+    }
+
+    // Move the entire directory (with our .active lease still inside it) to a
+    // unique sibling path before deleting it recursively. In-place rmSync
+    // could unlink .active first and allow a concurrent resume to enter the
+    // half-deleted directory.
+    const stagingDir = resolvePath(dirname(artifactsDir), `.deleting-${id}-${process.pid}-${randomUUID()}`);
+    withTransientFsRetries(() => io.renameSync(artifactsDir, stagingDir));
+    renamed = true;
+    withTransientFsRetries(() => io.rmSync(stagingDir, { recursive: true, force: true }));
+
     // The child's anchor-store partition follows its artifacts: drop it as a
     // best-effort cleanup now, and the parent-session reconciliation in
     // subagents guarantees it if this process exits before the drop completes.
@@ -256,6 +296,7 @@ export function deleteParentSessionRun(parentSessionId: string, id: string, sess
     withTransientFsRetries(() => writeFileSync(tmp, `${JSON.stringify(index, null, 2)}\n`, "utf8"));
     withTransientFsRetries(() => renameSync(tmp, path));
   } catch (error) {
+    if (error instanceof SubagentError) throw error;
     throw normalizeSubagentError(error, {
       code: "PERSISTENCE_FAILED",
       message: "Unable to delete subagent history.",
@@ -263,6 +304,8 @@ export function deleteParentSessionRun(parentSessionId: string, id: string, sess
       id,
       retries: fsRetryCount(error),
     });
+  } finally {
+    if (!renamed) leaseResult.lease.release();
   }
 }
 

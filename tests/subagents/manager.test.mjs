@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,7 +13,7 @@ import {
   TUI_KEYBINDINGS,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import { run, test } from "./lib/test-helpers.mjs";
+import { createPromptSnapshot, run, test } from "./lib/test-helpers.mjs";
 
 initTheme();
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
@@ -20,7 +22,20 @@ const packageRoot = resolve(import.meta.dirname, "..", "..");
 const load = jiti(import.meta.url, { moduleCache: false });
 const { discoverSubagents } = await load(join(packageRoot, "src", "subagents", "definitions.ts"));
 const { registerSubagentManager, __testables } = await load(join(packageRoot, "src", "subagents", "manager.ts"));
-const { attachDeliveryController, createBackgroundState, createQueuedJob } = await load(join(packageRoot, "src", "subagents", "background.ts"));
+const {
+  attachDeliveryController,
+  createBackgroundState,
+  createQueuedJob,
+  createQueuedResumeJob,
+} = await load(join(packageRoot, "src", "subagents", "background.ts"));
+const {
+  ensureArtifactsDir,
+  initializeSessionFile,
+  listParentSessionRuns,
+  recordParentSessionRun,
+  writeRunState,
+} = await load(join(packageRoot, "src", "subagents", "artifacts.ts"));
+const { isRunLeaseActive, tryAcquireRunLease } = await load(join(packageRoot, "src", "subagents", "lease.ts"));
 const { createSubagentDeliveryCore } = await load(join(packageRoot, "src", "subagents", "delivery.ts"));
 const {
   SubagentManager,
@@ -689,6 +704,145 @@ test("hidden definitions keep a neutral dim marker and stay listed", () => {
   assert.doesNotMatch(hiddenLines[0], /⟦error⟧/, "the hidden marker carries no hue");
   assert.match(hiddenLines[0], /⟦dim⟧◦⟦\/dim⟧/, "the hidden marker is dim");
   marked.dispose();
+});
+
+// ─── Active-run protection for manager history deletion (#413) ─────
+
+function seedPersistedRun(root, id, overrides = {}) {
+  process.env.PI_CODING_AGENT_DIR = root;
+  const dir = ensureArtifactsDir(id);
+  const sessionId = "019f0000-0000-7000-8000-000000000413";
+  const details = runDetails({
+    id, artifactsDir: dir, sessionFile: join(dir, "session.jsonl"), sessionId,
+    promptSnapshot: createPromptSnapshot(), finalText: "done", ...overrides,
+  });
+  initializeSessionFile({
+    id,
+    artifactsDir: dir,
+    sessionFile: details.sessionFile,
+    header: { type: "session", version: 3, id: sessionId, timestamp: new Date(0).toISOString(), cwd: details.cwd },
+  });
+  writeRunState(dir, details);
+  recordParentSessionRun(details.lastParentSessionId, id);
+  return { dir, details };
+}
+
+function createManagerState() {
+  return {
+    registry: { definitions: [], invalid: [], errors: [], projectDir: null },
+    background: attachDeliveryController(createBackgroundState(), createSubagentDeliveryCore({ pi: { sendMessage() {} }, isIdle: () => false })),
+  };
+}
+
+test("manager deleteHistory refuses queued, running, and cancelling parent jobs while preserving lease, files, index, claim, and pending", () => {
+  const root = join(tmpdir(), `pi-square-manager-delete-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  try {
+    for (const [index, status] of ["queued", "running", "cancelling"].entries()) {
+      const id = `subagent_41300000-0000-4000-8000-00000000000${index + 1}`;
+      const { dir, details } = seedPersistedRun(root, id, { phase: "completed" });
+      const state = createManagerState();
+      const job = createQueuedResumeJob({ state: state.background, details, task: `resume ${status}`, parentSessionId: "parent-session" });
+      job.status = status;
+      job.details.phase = status;
+      const claimResult = state.background.delivery.claim([id]);
+      assert.equal(claimResult.ok, true);
+      state.background.delivery.enqueue({ id, value: { id, status: "completed", details } });
+      assert.equal(state.background.delivery.isClaimed(id), true);
+      assert.equal(state.background.delivery.isPending(id), true);
+
+      const services = createProductionServices({ sendMessage() {} }, { cwd: packageRoot }, state, "parent-session");
+      const rejected = services.deleteHistory(id);
+      assert.equal(rejected.ok, false, `${status} job must be refused`);
+      assert.equal(existsSync(join(dir, "run.json")), true, `${status}: run.json preserved`);
+      assert.equal(existsSync(details.sessionFile), true, `${status}: session.jsonl preserved`);
+      assert.equal(listParentSessionRuns("parent-session").some((item) => item.id === id), true, `${status}: parent index preserved`);
+      assert.equal(state.background.delivery.isClaimed(id), true, `${status}: delivery claim preserved`);
+      assert.equal(state.background.delivery.isPending(id), true, `${status}: pending result preserved`);
+      claimResult.claim.release();
+    }
+
+    // Active filesystem lease from another execution path is also refused without clearing claim/pending,
+    // and once inactive the history deletes normally.
+    const leasedId = "subagent_41300000-0000-4000-8000-000000000009";
+    const { dir, details } = seedPersistedRun(root, leasedId, { phase: "running" });
+    const state = createManagerState();
+    const leaseAttempt = tryAcquireRunLease(leasedId);
+    assert.equal(leaseAttempt.acquired, true);
+    const leaseBefore = readFileSync(join(dir, ".active"), "utf8");
+    const claimResult = state.background.delivery.claim([leasedId]);
+    assert.equal(claimResult.ok, true);
+    state.background.delivery.enqueue({ id: leasedId, value: { id: leasedId, status: "completed", details } });
+
+    const services = createProductionServices({ sendMessage() {} }, { cwd: packageRoot }, state, "parent-session");
+    const refused = services.deleteHistory(leasedId);
+    assert.equal(refused.ok, false);
+    assert.match(refused.message, /SUBAGENT_ACTIVE/);
+    assert.equal(isRunLeaseActive(leasedId), true);
+    assert.equal(readFileSync(join(dir, ".active"), "utf8"), leaseBefore);
+    assert.equal(existsSync(join(dir, "run.json")), true);
+    assert.equal(listParentSessionRuns("parent-session").some((item) => item.id === leasedId), true);
+    assert.equal(state.background.delivery.isClaimed(leasedId), true);
+    assert.equal(state.background.delivery.isPending(leasedId), true);
+
+    // Release lease so the run is inactive: deletion now succeeds and clears pending delivery.
+    leaseAttempt.lease.release();
+    const deleted = services.deleteHistory(leasedId);
+    assert.equal(deleted.ok, true);
+    assert.equal(existsSync(dir), false);
+    assert.equal(listParentSessionRuns("parent-session").some((item) => item.id === leasedId), false);
+    assert.equal(state.background.delivery.isPending(leasedId), false);
+    assert.equal(state.background.delivery.isClaimed(leasedId), false);
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("manager delete confirmation re-checks and refuses a run started after the confirmation screen opened", () => {
+  const root = join(tmpdir(), `pi-square-manager-confirm-delete-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  try {
+    const id = "subagent_41300000-0000-4000-8000-000000000010";
+    const { dir, details } = seedPersistedRun(root, id, { phase: "completed" });
+    const state = createManagerState();
+    const services = createProductionServices({ sendMessage() {} }, { cwd: packageRoot }, state, "parent-session");
+    const manager = new SubagentManager(snapshot(state, "parent-session"), tui(), theme, keybindings, () => {}, services);
+    manager.focused = true;
+
+    // Open SESSION tab and open the delete confirmation screen while the run is still inactive.
+    manager.handleInput("\x1b[C");
+    manager.handleInput("d");
+    assert.match(render(manager, 100), /SESSION \/ DELETE/);
+
+    // After the confirmation screen opened, the same run is queued/started and claimed in this parent session.
+    const job = createQueuedResumeJob({ state: state.background, details, task: "resumed after dialog opened", parentSessionId: "parent-session" });
+    const claimResult = state.background.delivery.claim([id]);
+    assert.equal(claimResult.ok, true);
+    state.background.delivery.enqueue({ id, value: { id, status: "completed", details } });
+
+    manager.handleInput("\r");
+    assert.match(render(manager, 100), /queued|active/);
+    assert.ok(existsSync(join(dir, "run.json")));
+    assert.ok(existsSync(details.sessionFile));
+    assert.equal(state.background.delivery.isClaimed(id), true);
+    assert.equal(state.background.delivery.isPending(id), true);
+    assert.equal(state.background.jobs.get(id), job);
+
+    // The active run can no longer enter the delete review.
+    manager.handleInput("\x1b");
+    manager.handleInput("d");
+    const refusedBeforeConfirm = render(manager, 100);
+    assert.match(refusedBeforeConfirm, /\u2717/);
+    assert.doesNotMatch(refusedBeforeConfirm, /SESSION \/ DELETE/);
+    claimResult.claim.release();
+    manager.dispose();
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 await run();

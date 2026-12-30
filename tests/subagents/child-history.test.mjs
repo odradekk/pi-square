@@ -40,7 +40,7 @@ function messageEntry(id, message, timestamp = "2025-01-01T00:00:00Z") {
 
 /** Writes run.json plus a native session file of raw JSONL lines. */
 function writeArtifacts(testRoot, lines, overrides = {}) {
-  process.env.PI_AGENT_DIR = testRoot;
+  process.env.PI_CODING_AGENT_DIR = testRoot;
   const artifactsDir = ensureArtifactsDir(ID);
   const sessionFile = join(artifactsDir, "session.jsonl");
   initializeSessionFile({ id: ID, artifactsDir, sessionFile, header: sessionHeader() });
@@ -848,7 +848,7 @@ test("older and newer page failures stay independent, visible on their own edge,
 test("a malformed session header never leaks its raw fragment", () => {
   const testRoot = root();
   try {
-    process.env.PI_AGENT_DIR = testRoot;
+    process.env.PI_CODING_AGENT_DIR = testRoot;
     const artifactsDir = ensureArtifactsDir(ID);
     const sessionFile = join(artifactsDir, "session.jsonl");
     writeRunState(artifactsDir, {
