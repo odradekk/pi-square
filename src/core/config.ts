@@ -23,20 +23,6 @@ export const SSH_GLOBAL_SESSION_HARD_MAX = 16;
 export const SSH_PROFILE_SESSION_HARD_MAX = 8;
 export const SSH_IDLE_TIMEOUT_HARD_MAX_MINUTES = 24 * 60;
 
-// ── Shadow Minds hard caps (odradekk/pi-square#149) ──────────────────
-
-export const SHADOW_MINDS_CONCURRENCY_HARD_MAX = 8;
-export const SHADOW_MINDS_STARTS_PER_TASK_HARD_MAX = 64;
-export const SHADOW_MINDS_RUN_TIMEOUT_HARD_MAX_SECONDS = 600;
-export const SHADOW_MINDS_MODEL_TURNS_HARD_MAX = 32;
-export const SHADOW_MINDS_TOOL_CALLS_HARD_MAX = 128;
-/** Highest completion-gate window a configuration layer may request. */
-export const SHADOW_MINDS_COMPLETION_WINDOW_CONFIGURABLE_MAX_SECONDS = 30;
-/** Absolute package ceiling for the completion window, above the configurable cap. */
-export const SHADOW_MINDS_COMPLETION_WINDOW_HARD_MAX_SECONDS = 60;
-export const SHADOW_MINDS_HEADLESS_DRAIN_HARD_MAX_SECONDS = 300;
-export const SHADOW_MINDS_QUEUED_IDS_HARD_MAX = 128;
-
 // ── Display schemas (shared by agent and project layers) ────────────
 
 const DisplayOverlaySchema = Type.Object({
@@ -142,49 +128,14 @@ const AnchoredEditingSchema = Type.Object({
   autoRead: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 
-const ShadowThinkingSchema = Type.Union([
-  Type.Literal("off"),
-  Type.Literal("minimal"),
-  Type.Literal("low"),
-  Type.Literal("medium"),
-  Type.Literal("high"),
-  Type.Literal("xhigh"),
-  Type.Literal("max"),
-]);
-
-const ShadowMindsDefaultsSchema = Type.Object({
-  thinking: Type.Optional(ShadowThinkingSchema),
-  maxConcurrentRuns: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_CONCURRENCY_HARD_MAX })),
-  maxAutomaticStartsPerTask: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_STARTS_PER_TASK_HARD_MAX })),
-  runTimeoutSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_RUN_TIMEOUT_HARD_MAX_SECONDS })),
-  maxModelTurnsPerRun: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_MODEL_TURNS_HARD_MAX })),
-  maxToolCallsPerRun: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_TOOL_CALLS_HARD_MAX })),
-  completionGateWindowSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_COMPLETION_WINDOW_CONFIGURABLE_MAX_SECONDS })),
-  headlessDrainSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_HEADLESS_DRAIN_HARD_MAX_SECONDS })),
-  maxQueuedShadowIds: Type.Optional(Type.Integer({ minimum: 1, maximum: SHADOW_MINDS_QUEUED_IDS_HARD_MAX })),
-}, { additionalProperties: false });
-
-/** Agent layer: the master switch plus runtime defaults. */
-const ShadowMindsAgentSchema = Type.Object({
-  enabled: Type.Optional(Type.Boolean()),
-  defaults: Type.Optional(ShadowMindsDefaultsSchema),
-}, { additionalProperties: false });
-
-/** Project layer: runtime defaults only; `enabled` is agent-only and rejected here atomically. */
-const ShadowMindsProjectSchema = Type.Object({
-  defaults: Type.Optional(ShadowMindsDefaultsSchema),
-}, { additionalProperties: false });
-
 const AgentConfigLayerSchema = Type.Object({
   ...CommonLayerProperties,
   ssh: Type.Optional(SshLayerSchema),
   anchoredEditing: Type.Optional(AnchoredEditingSchema),
-  shadowMinds: Type.Optional(ShadowMindsAgentSchema),
 }, { additionalProperties: false });
 
 const ProjectConfigLayerSchema = Type.Object({
   ...CommonLayerProperties,
-  shadowMinds: Type.Optional(ShadowMindsProjectSchema),
 }, { additionalProperties: false });
 
 type AgentConfigLayer = Static<typeof AgentConfigLayerSchema>;
@@ -225,37 +176,6 @@ export interface AnchoredEditingConfig {
   autoRead: boolean;
 }
 
-/** Effective Shadow Minds runtime defaults; every value sits below its package hard cap. */
-export interface ShadowMindsDefaults {
-  /** Optional run-wide fallback between a definition override and the activating parent level. */
-  thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-  maxConcurrentRuns: number;
-  maxAutomaticStartsPerTask: number;
-  runTimeoutSeconds: number;
-  maxModelTurnsPerRun: number;
-  maxToolCallsPerRun: number;
-  completionGateWindowSeconds: number;
-  headlessDrainSeconds: number;
-  maxQueuedShadowIds: number;
-}
-
-export interface ShadowMindsConfig {
-  /** Absolute agent-level master switch; a project can never re-enable it. */
-  enabled: boolean;
-  defaults: ShadowMindsDefaults;
-}
-
-export const DEFAULT_SHADOW_MINDS: Readonly<ShadowMindsDefaults> = Object.freeze({
-  maxConcurrentRuns: 2,
-  maxAutomaticStartsPerTask: 8,
-  runTimeoutSeconds: 120,
-  maxModelTurnsPerRun: 8,
-  maxToolCallsPerRun: 16,
-  completionGateWindowSeconds: 10,
-  headlessDrainSeconds: 30,
-  maxQueuedShadowIds: 32,
-});
-
 // ── Display effective config ────────────────────────────────────────
 
 export interface DisplayLayerSource {
@@ -276,7 +196,6 @@ export interface PiSquareConfig {
   };
   ssh: SshConfig;
   anchoredEditing: AnchoredEditingConfig;
-  shadowMinds: ShadowMindsConfig;
   display: DisplayEffectiveConfig;
 }
 
@@ -285,10 +204,6 @@ export const DEFAULT_CONFIG: Readonly<PiSquareConfig> = Object.freeze({
   banner: Object.freeze({ enabled: true }),
   ssh: Object.freeze({ maxSessions: 8, profiles: Object.freeze([]) }) as unknown as SshConfig,
   anchoredEditing: Object.freeze({ enabled: true, autoRead: true }),
-  shadowMinds: Object.freeze({
-    enabled: false,
-    defaults: DEFAULT_SHADOW_MINDS,
-  }) as ShadowMindsConfig,
   display: Object.freeze({ motion: DEFAULT_DISPLAY_MOTION }) as DisplayEffectiveConfig,
 });
 
@@ -310,7 +225,7 @@ function legacyConfirmCommandsPath(value: unknown): string | undefined {
 function readLayer<T extends TSchema>(
   path: string,
   schema: T,
-): { value?: Static<T>; diagnostics: DiagnosticMessage[]; shadowMindsDeclared?: boolean; unreadable?: boolean } {
+): { value?: Static<T>; diagnostics: DiagnosticMessage[]; unreadable?: boolean } {
   if (!existsSync(path)) return { diagnostics: [] };
   let value: unknown;
   try {
@@ -321,7 +236,6 @@ function readLayer<T extends TSchema>(
       unreadable: true,
     };
   }
-  const shadowMindsDeclared = Boolean(value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "shadowMinds"));
   if (
     value
     && typeof value === "object"
@@ -333,7 +247,6 @@ function readLayer<T extends TSchema>(
         "warning",
         `pi-square config ignored at ${path}: configuration V1 and the former statusline settings are no longer supported; remove statusline and set version to 2`,
       )],
-      shadowMindsDeclared,
     };
   }
   const confirmCommandsPath = legacyConfirmCommandsPath(value);
@@ -343,16 +256,15 @@ function readLayer<T extends TSchema>(
         "warning",
         `pi-square config ignored at ${path}: ${confirmCommandsPath} is no longer supported; remove confirmCommands because SSH commands now run without per-command confirmation`,
       )],
-      shadowMindsDeclared,
     };
   }
   if (!Value.Check(schema, value)) {
     const first = [...Value.Errors(schema, value)][0];
     const errorPath = first ? String((first as any).path ?? (first as any).instancePath ?? "/") : "/";
     const detail = first ? `${errorPath}: ${first.message}` : "schema validation failed";
-    return { diagnostics: [diagnostic("warning", `pi-square config ignored at ${path}: ${detail}`)], shadowMindsDeclared };
+    return { diagnostics: [diagnostic("warning", `pi-square config ignored at ${path}: ${detail}`)] };
   }
-  return { value: value as Static<T>, diagnostics: [], shadowMindsDeclared };
+  return { value: value as Static<T>, diagnostics: [] };
 }
 
 function semanticSshError(layer: AgentConfigLayer): string | undefined {
@@ -459,7 +371,6 @@ function footerModeDiagnostic(path: string): DiagnosticMessage {
 export function loadConfig(cwd: string): { config: PiSquareConfig; diagnostics: DiagnosticMessage[]; sources: string[] } {
   const agentPath = getAgentPath("config", "pi-square.json");
   const projectPath = getProjectPath(cwd, "config", "pi-square.json");
-  let shadowMindsInvalid = false;
   let config = structuredClone(DEFAULT_CONFIG) as PiSquareConfig;
   const diagnostics: DiagnosticMessage[] = [];
   const sources: string[] = [];
@@ -469,16 +380,13 @@ export function loadConfig(cwd: string): { config: PiSquareConfig; diagnostics: 
 
   const agentLayer = readLayer(agentPath, AgentConfigLayerSchema);
   diagnostics.push(...agentLayer.diagnostics);
-  shadowMindsInvalid ||= agentLayer.unreadable === true || (agentLayer.shadowMindsDeclared === true && agentLayer.value === undefined);
   if (agentLayer.value) {
     const sshError = semanticSshError(agentLayer.value);
     const displayError = semanticDisplayError(agentLayer.value);
     if (sshError) {
       diagnostics.push(diagnostic("warning", `pi-square config ignored at ${agentPath}: ${sshError}`));
-      if (agentLayer.shadowMindsDeclared) shadowMindsInvalid = true;
     } else if (displayError) {
       diagnostics.push(diagnostic("warning", `pi-square config ignored at ${agentPath}: ${displayError}`));
-      if (agentLayer.shadowMindsDeclared) shadowMindsInvalid = true;
     } else {
       if (agentLayer.value.footer?.mode !== undefined) {
         diagnostics.push(footerModeDiagnostic(agentPath));
@@ -491,10 +399,6 @@ export function loadConfig(cwd: string): { config: PiSquareConfig; diagnostics: 
           enabled: agentLayer.value.anchoredEditing?.enabled ?? config.anchoredEditing.enabled,
           autoRead: agentLayer.value.anchoredEditing?.autoRead ?? config.anchoredEditing.autoRead,
         },
-        shadowMinds: {
-          enabled: agentLayer.value.shadowMinds?.enabled ?? config.shadowMinds.enabled,
-          defaults: { ...config.shadowMinds.defaults, ...agentLayer.value.shadowMinds?.defaults },
-        },
       };
       agentDisplay = agentLayer.value.display;
       sources.push(agentPath);
@@ -503,30 +407,20 @@ export function loadConfig(cwd: string): { config: PiSquareConfig; diagnostics: 
 
   const projectLayer = readLayer(projectPath, ProjectConfigLayerSchema);
   diagnostics.push(...projectLayer.diagnostics);
-  shadowMindsInvalid ||= projectLayer.unreadable === true || (projectLayer.shadowMindsDeclared === true && projectLayer.value === undefined);
   if (projectLayer.value) {
     const displayError = semanticDisplayError(projectLayer.value);
     if (displayError) {
       diagnostics.push(diagnostic("warning", `pi-square config ignored at ${projectPath}: ${displayError}`));
-      if (projectLayer.shadowMindsDeclared) shadowMindsInvalid = true;
     } else {
       if (projectLayer.value.footer?.mode !== undefined) {
         diagnostics.push(footerModeDiagnostic(projectPath));
       }
       config = mergeCommonLayer(config, projectLayer.value as ProjectConfigLayer);
-      config = {
-        ...config,
-        shadowMinds: {
-          enabled: config.shadowMinds.enabled,
-          defaults: { ...config.shadowMinds.defaults, ...projectLayer.value.shadowMinds?.defaults },
-        },
-      };
       projectDisplay = projectLayer.value.display;
       sources.push(projectPath);
     }
   }
 
-  if (shadowMindsInvalid) config = { ...config, shadowMinds: { ...config.shadowMinds, enabled: false } };
   config = { ...config, display: mergeDisplay(agentDisplay, agentPath, projectDisplay, projectPath) };
   return { config, diagnostics, sources };
 }

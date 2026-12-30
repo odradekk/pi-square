@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Shadow Minds: bounded read-only observation beside the main agent
+
+Superseded by [ADR-0018](0018-retire-shadow-minds.md): Shadow Minds is retired
+completely, and its configuration, runtime, assets, tests, and current
+documentation are removed.
 
 Shadow Minds (`odradekk/pi-square#149`, slices #150–#162) adds persistent
 cognitive roles that observe a parent session from one-time, strictly

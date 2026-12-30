@@ -144,13 +144,12 @@ try {
   assert.equal(todoTool?.parameters?.properties?.action?.enum?.length, 9);
   assert.ok(!childToolNames.includes("todo"));
   assert.equal(createChildTools(["scheme_eval"]).definitions.length, 0);
-  assert.deepEqual([...commands.keys()].sort(), ["context", "display", "prompt-manager", "shadow", "subagent"]);
+  assert.deepEqual([...commands.keys()].sort(), ["context", "display", "prompt-manager", "subagent"]);
   assert.equal(commands.has("prompt-inspect"), false);
   assert.deepEqual([...shortcuts.keys()], ["alt+i"]);
   assert.deepEqual([...renderers.keys()], [
     "pi-square.subagent-notification",
     "pi-square.subagent-config-guide",
-    "pi-square.shadow-config-guide",
   ]);
   assert.deepEqual(
     readdirSync(join(packageRoot, "src", "notifications", "sounds")).sort(),

@@ -1,32 +1,28 @@
 /**
- * Shared strict YAML-subset reader for definition files (odradekk/pi-square#370).
+ * Strict YAML-subset reader for definition files (odradekk/pi-square#370).
  *
- * Two feature areas read definition text through this one module: Shadow
- * Minds definitions (`../shadow-minds/parser.ts`) and subagent definitions
- * (`../subagents/definitions.ts`). Both deliberately support only a tiny
+ * Subagent definitions (`../subagents/definitions.ts`) read their text
+ * through this one module. The format deliberately supports only a tiny
  * YAML subset — plain, single- and double-quoted scalars, nested maps, one
- * line flow lists, block lists, and (for subagent definitions) plain `|` and
- * `>` block scalars — and reject everything else. The structural rules of
- * that subset are implemented exactly once here: line scanning, indentation,
- * map nesting, list shapes, flow-list splitting, and block-scalar body
- * extraction (including the "only lines indented past the field carry block
- * content" rule). No runtime dependency is added and no general YAML is
- * supported.
+ * line flow lists, block lists, and plain `|` and `>` block scalars — and
+ * rejects everything else. The structural rules of that subset are
+ * implemented exactly once here: line scanning, indentation, map nesting,
+ * list shapes, flow-list splitting, and block-scalar body extraction
+ * (including the "only lines indented past the field carry block content"
+ * rule). No runtime dependency is added and no general YAML is supported.
  *
- * The two definition formats differ on policy, not structure: which scalar
- * spellings are rejected, how scalars are typed, and which constructs each
- * format accepts. The reader therefore owns structure only and leaves
- * policy to the callers: `parseYamlSubset` turns text into an ordered entry
- * tree plus findings — structural observations (an unexpected indent, a tab,
- * a blank line inside a block list, an unterminated quote in a flow list)
- * that each caller either escalates into one of its named errors or
- * deliberately ignores. Values keep their raw spelling: a scalar token
- * carries the text exactly as written, so callers apply their own scalar
- * policy (typing, escape handling, comment and null-spelling rules) without
- * the reader erasing the distinction between quoted and plain text.
+ * The reader owns structure only and leaves scalar policy to the caller:
+ * `parseYamlSubset` turns text into an ordered entry tree plus findings —
+ * structural observations (an unexpected indent, a tab, a blank line inside
+ * a block list, an unterminated quote in a flow list) that the caller either
+ * escalates into one of its named errors or deliberately ignores. Values
+ * keep their raw spelling: a scalar token carries the text exactly as
+ * written, so the caller applies its own scalar policy (typing, escape
+ * handling, comment and null-spelling rules) without the reader erasing the
+ * distinction between quoted and plain text.
  *
- * Neither caller layers, merges, or validates definition semantics here;
- * the owning modules keep those rules.
+ * The reader does not layer, merge, or validate definition semantics; the
+ * owning module keeps those rules.
  */
 
 // ── Scalar tokens ─────────────────────────────────────────────────────
@@ -51,9 +47,9 @@ export type YamlSubsetValue =
   | { kind: "empty" }
   /**
    * A one-line `[a, b]` flow list. `closed` is false when the line opens `[`
-   * without closing it; callers treat an unclosed opener as a plain scalar
-   * (subagent subset) or reject it (Shadow subset). A quote left open across
-   * the list text is reported as an "unbalanced-quote" finding.
+   * without closing it; the caller treats an unclosed opener as a plain
+   * scalar. A quote left open across the list text is reported as an
+   * "unbalanced-quote" finding.
    */
   | { kind: "flow-list"; raw: string; closed: boolean; items: YamlScalar[] }
   /** A `- item` block list; items keep their raw spelling. */
