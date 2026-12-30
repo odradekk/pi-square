@@ -59,7 +59,6 @@ const DisplayOverlaySchema = Type.Object({
 
 const DisplayFamiliesSchema = Type.Object({
   filesystem: Type.Optional(DisplayOverlaySchema),
-  search: Type.Optional(DisplayOverlaySchema),
   execution: Type.Optional(DisplayOverlaySchema),
   remote: Type.Optional(DisplayOverlaySchema),
   workflow: Type.Optional(DisplayOverlaySchema),

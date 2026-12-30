@@ -18,7 +18,7 @@ const { shutdownHashStore } = await load("../../src/anchored-edit/hash-store.ts"
 const OWN = { path: "/package/src/index.ts", source: "@odradekk/pi-square", scope: "user", origin: "package" };
 const BUILTIN = { path: "<builtin>", source: "built-in", scope: "temporary", origin: "top-level" };
 const EXTERNAL = { path: "/other/extension.ts", source: "other", scope: "user", origin: "top-level" };
-const BUILTINS = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+const BUILTINS = ["read", "ls", "edit", "write", "bash"];
 // Extension tools registered by pi-square; ownSource() identifies our source
 // through them.
 const PROBES = ["web_search", "todo"];

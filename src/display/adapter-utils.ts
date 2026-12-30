@@ -3,7 +3,6 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type {
   DisplayDescriptionV1,
-  DisplayMatchItem,
   DisplayMetadataEntry,
   DisplayPathItem,
   DisplayRecordItem,
@@ -229,10 +228,6 @@ export function recordsSection(title: string, items: DisplayRecordItem[], compac
 
 export function pathsSection(title: string, items: DisplayPathItem[], compact = false): DisplaySection | undefined {
   return items.length > 0 ? { title, blocks: [{ kind: "paths", items }], compact } : undefined;
-}
-
-export function matchesSection(title: string, items: DisplayMatchItem[], compact = false): DisplaySection | undefined {
-  return items.length > 0 ? { title, blocks: [{ kind: "matches", items }], compact } : undefined;
 }
 
 export function textSection(title: string, text: string | undefined, tone?: "default" | "muted" | "accent" | "success" | "warning" | "error", compact = false): DisplaySection | undefined {

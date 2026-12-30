@@ -123,7 +123,7 @@ try {
   assert.equal(bashResult.content[0].text, "pi-square-bash");
 
   for (const toolName of [
-    "read", "grep", "find", "ls", "replace", "insert", "write", "bash",
+    "read", "ls", "replace", "insert", "write", "bash",
     ...expectedTools,
   ]) {
     const definition = session.getToolDefinition(toolName);

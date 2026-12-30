@@ -55,18 +55,18 @@ test("valid legacy input with all fields migrates to canonical config", () => {
       diffCollapsedLines: 24,
     },
     families: {
-      search: { previewLines: 12 },
+      filesystem: { previewLines: 12 },
     },
     tools: {
-      rg: { wordWrap: false },
+      read: { wordWrap: false },
     },
   };
   const result = migrateDisplayConfig(legacy);
   assert.equal(result.display.motion, "full");
   assert.equal(result.display.defaults?.previewLines, 9);
   assert.equal(result.display.defaults?.diffView, "unified");
-  assert.equal(result.display.families?.search?.previewLines, 12);
-  assert.equal(result.display.tools?.rg?.wordWrap, false);
+  assert.equal(result.display.families?.filesystem?.previewLines, 12);
+  assert.equal(result.display.tools?.read?.wordWrap, false);
   assert.equal(result.changes.length, 0);
 });
 
@@ -207,8 +207,8 @@ test("migration is a pure function — same input always produces same output", 
 test("multiple diffIndicators across overlay levels are all recorded", () => {
   const legacy = {
     defaults: { diffIndicators: "bars" },
-    families: { search: { diffIndicators: "none" } },
-    tools: { rg: { diffIndicators: "classic" } },
+    families: { filesystem: { diffIndicators: "none" } },
+    tools: { read: { diffIndicators: "classic" } },
   };
   const result = migrateDisplayConfig(legacy);
   const removals = result.changes.filter((c) => c.kind === "removed" && c.description.includes("diffIndicators"));
@@ -221,8 +221,8 @@ test("migrated display passes canonical validation", () => {
   const legacy = {
     motion: "full",
     defaults: { resultMode: "preview", previewLines: 9 },
-    families: { search: { wordWrap: true } },
-    tools: { rg: { previewLines: 12 } },
+    families: { filesystem: { wordWrap: true } },
+    tools: { read: { previewLines: 12 } },
   };
   const result = migrateDisplayConfig(legacy);
   const candidate = { version: 2, display: result.display };

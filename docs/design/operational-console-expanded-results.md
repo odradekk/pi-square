@@ -26,7 +26,7 @@ Expanded output should provide:
 
 - a clear section hierarchy with label-led rules;
 - bounded, scannable metadata before content;
-- domain-specific grouping for paths, pages, repositories, matches, files, snippets, logs, answers, and timeline events;
+- domain-specific grouping for paths, pages, repositories, records, files, snippets, logs, answers, and timeline events;
 - syntax or semantic emphasis for code, query language, diffs, statuses, errors, and warnings;
 - stable responsive behavior at 39/40/63/64/80/99/100/120 columns;
 - explicit truncation and omission notices;
@@ -53,7 +53,6 @@ Allowed internal section blocks are declarative and closed:
 - `records`: bounded uniform records with semantic fields such as path, line, score, status, duration, count, or URL.
 - `table`: bounded columns with compact stacking at narrow widths.
 - `paths`: bounded path hierarchy with file/directory markers.
-- `matches`: file/location/context excerpts with match emphasis where source details expose safe ranges.
 - `diff`: the existing authoritative/projected diff contract.
 - `activity`: the shared allowlisted tool-call formatter.
 - `divider`: label-led rule.
@@ -87,8 +86,7 @@ The existing smoke test must continue to verify production registration for ever
 ## Document map
 
 - `docs/design/operational-console-expanded-results.md` — this architecture and policy document.
-- `docs/design/expanded-result-filesystem.md` — `read`, `ls`, `edit`, `write`, `find`.
-- `docs/design/expanded-result-search.md` — `grep`.
+- `docs/design/expanded-result-filesystem.md` — `read`, `ls`, `edit`, `write`.
 - `docs/design/expanded-result-execution.md` — `bash`, `pwsh`.
 - `docs/design/expanded-result-remote.md` — `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`.
 - `docs/design/expanded-result-workflow-agent.md` — `todo`, `ask`, `time`.

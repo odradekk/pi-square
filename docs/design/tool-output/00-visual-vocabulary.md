@@ -102,13 +102,12 @@ entry is the elapsed duration, which the shared convention always shows.
 
 ## Why family icons are removed
 
-1. **Portability.** Two of the six family icons cannot render. Measured with
+1. **Portability.** One remaining family icon cannot render. Measured with
    `fc-list` on 2026-08-09 on this machine:
 
    | Glyph | Family | Cascadia Code | JetBrains Mono | Fira Code | Iosevka Fixed | Monospace families |
    |---|---|---|---|---|---|---|
-   | `⌬` | remote, 10 tools | no | no | no | no | 0 |
-   | `⌕` | search, 5 tools | no | no | no | yes | 57 |
+   | `⌬` | remote, 5 tools | no | no | no | no | 0 |
    | `▣` | filesystem write | yes | no | yes | yes | 172 |
    | `❯` | execution prompt | yes | yes | no | yes | 259 |
    | `●` | proposed marker | yes | yes | yes | yes | 245 |
@@ -117,8 +116,8 @@ entry is the elapsed duration, which the shared convention always shows.
    to four cells while every other icon measures one. Titles therefore never
    align down a transcript.
 
-3. **Redundancy.** The family is already implied by the title. `Text search`
-   and `Web search` do not need an additional symbol to be separated.
+3. **Redundancy.** The family is already implied by the title. `Read` and
+   `List` do not need an additional symbol to be separated.
 
 The evidence is machine-local. It shows that the glyphs are unsafe on this
 machine's fonts; it does not measure the terminal of every user.

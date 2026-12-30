@@ -1,8 +1,9 @@
 /**
- * Exhaustive display catalog for every model-callable tool.
+ * Display catalog for every model-callable tool that pi-square presents.
  *
- * Each built-in Pi tool and every pi-square extension tool has exactly one
- * entry with a fixed family.
+ * Each pi-square extension tool and each Pi built-in tool whose renderer
+ * pi-square owns has exactly one entry with a fixed family. The decorated Pi
+ * built-ins are read, ls, edit, write, and non-Windows bash.
  * Platform shell ownership is recorded for bash (non-Windows) and pwsh (Windows).
  */
 
@@ -59,19 +60,6 @@ export const DISPLAY_CATALOG: readonly DisplayToolCatalogEntry[] = Object.freeze
     title: "Write",
     family: "filesystem",
     description: "Write content to a file",
-  },
-  {
-    name: "find",
-    title: "Find",
-    family: "filesystem",
-    description: "Find files and directories by pattern",
-  },
-  // ── search ──────────────────────────────────────────────────────
-  {
-    name: "grep",
-    title: "Grep",
-    family: "search",
-    description: "Search file contents using literal or regex patterns",
   },
   // ── execution ───────────────────────────────────────────────────
   {

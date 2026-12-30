@@ -291,39 +291,6 @@ function strip(lines) {
   runtime.dispose();
 }
 
-// ─── 11. Find: file count, no prefix, empty state ───────────────────
-
-{
-  const runtime = newRuntime();
-  const find = decorateBuiltinDefinition(
-    { name: "find", label: "Find", description: "Find", parameters: Type.Object({ pattern: Type.String() }), async execute() { return { content: [], details: {} }; } },
-    process.cwd(), runtime,
-  );
-  const result = find.renderResult(
-    { content: [{ type: "text", text: "src/a.ts\nsrc/b.ts\nsrc/c.ts" }], details: {} },
-    { expanded: true, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "*.ts", path: "." }),
-  );
-  const rendered = strip(result.render(80));
-  assert.match(rendered, /^✓ Find/, "header shows Find title");
-  assert.match(rendered, /3 files/, "summary states file count");
-  assert.doesNotMatch(rendered, /f src\/a\.ts/, "no f prefix");
-  assert.match(rendered, /src\/a\.ts/, "path visible");
-
-  // Empty
-  const emptyResult = find.renderResult(
-    { content: [{ type: "text", text: "" }], details: {} },
-    { expanded: false, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "*.rs", path: "." }),
-  );
-  const emptyRendered = strip(emptyResult.render(80));
-  assert.match(emptyRendered, /No files found/, "empty shows 'No files found'");
-  assert.doesNotMatch(emptyRendered, /Results/, "no RESULTS section for empty");
-  runtime.dispose();
-}
-
 // ─── 12. All states bounded at boundary widths ──────────────────────
 
 {
@@ -345,10 +312,6 @@ function strip(lines) {
       { name: "write", label: "Write", description: "Write", parameters: Type.Object({ path: Type.String(), content: Type.String() }), async execute() { return { content: [], details: {} }; } },
       process.cwd(), runtime,
     ),
-    find: decorateBuiltinDefinition(
-      { name: "find", label: "Find", description: "Find", parameters: Type.Object({ pattern: Type.String() }), async execute() { return { content: [], details: {} }; } },
-      process.cwd(), runtime,
-    ),
   };
 
   const cases = [
@@ -356,7 +319,6 @@ function strip(lines) {
     { tool: tools.ls, args: { path: "." }, result: { content: [{ type: "text", text: "src/\nREADME.md" }], details: {} } },
     { tool: tools.edit, args: { path: "f.ts", edits: [{ oldText: "a", newText: "b" }] }, result: { content: [{ type: "text", text: "OK" }], details: { patch: "--- a/f.ts\n+++ b/f.ts\n@@ -1 +1 @@\n-a\n+b\n" } } },
     { tool: tools.write, args: { path: "new.ts", content: "hello\nworld" }, result: { content: [{ type: "text", text: "Written" }], details: {} } },
-    { tool: tools.find, args: { pattern: "*.ts", path: "." }, result: { content: [{ type: "text", text: "src/a.ts" }], details: {} } },
   ];
 
   for (const { tool, args, result } of cases) {

@@ -115,7 +115,7 @@ try {
 
   for (const name of [
     "ssh", "bash",
-    "read", "grep", "find", "ls", "edit", "write",
+    "read", "ls", "edit", "write",
     "web_search", "web_fetch", "library_search", "library_docs",
     "ask", "todo",
   ]) {

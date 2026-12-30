@@ -26,12 +26,12 @@ function config(display = { motion: "full" }) {
 const clock = new FakeClock();
 const sourceConfig = config({
   motion: "full",
-  agent: { path: "/agent/config/pi-square.json", config: { tools: { rg: { previewLines: 9 } } } },
+  agent: { path: "/agent/config/pi-square.json", config: { tools: { read: { previewLines: 9 } } } },
 });
 const runtime = new DisplayRuntime(sourceConfig, { environment: { isTTY: true }, clock });
-sourceConfig.display.agent.config.tools.rg.previewLines = 70;
+sourceConfig.display.agent.config.tools.read.previewLines = 70;
 assert.equal(runtime.motion, "full");
-assert.equal(runtime.policyFor("rg", "search").policy.previewLines, 9, "runtime snapshots input config");
+assert.equal(runtime.policyFor("read", "filesystem").policy.previewLines, 9, "runtime snapshots input config");
 assert.equal(runtime.policyFor("mcp:deploy", "remote").policy.resultMode, "preview");
 
 const plainTheme = {
@@ -40,7 +40,7 @@ const plainTheme = {
   bold(text) { return String(text); },
   inverse(text) { return String(text); },
 };
-const description = { version: 1, tool: "rg", family: "search", lifecycle: "running", title: "Search" };
+const description = { version: 1, tool: "read", family: "filesystem", lifecycle: "running", title: "Read" };
 const component = runtime.createComponent(description, plainTheme, { expanded: false });
 let invalidated = 0;
 const stopMotion = runtime.subscribeMotion(() => { invalidated += 1; });
@@ -55,11 +55,11 @@ runtime.updateConfig(config({
   motion: "off",
   agent: {
     path: "/agent/config/pi-square.json",
-    config: { tools: { rg: { previewLines: 20 } } },
+    config: { tools: { read: { previewLines: 20 } } },
   },
 }), { isTTY: true });
 assert.equal(runtime.motion, "off");
-assert.equal(runtime.policyFor("rg", "search").policy.previewLines, 20);
+assert.equal(runtime.policyFor("read", "filesystem").policy.previewLines, 20);
 assert.equal(policyInvalidations, 1);
 assert.equal(clock.callbacks.size, 0);
 stopPolicy();

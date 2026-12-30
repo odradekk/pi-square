@@ -62,7 +62,7 @@ async function snapshotFromFile(json, scope = "agent") {
     display: {
       motion: "full",
       defaults: { diffIndicators: "bars", previewLines: 10 },
-      tools: { rg: { diffIndicators: "none" } },
+      tools: { read: { diffIndicators: "none" } },
     },
   });
   assert.ok(snap.migration, "migration changes must be present for legacy diffIndicators");
@@ -70,7 +70,7 @@ async function snapshotFromFile(json, scope = "agent") {
   assert.equal(removals.length, 2, "both defaults and tool diffIndicators removals recorded");
   assert.equal(snap.display.defaults?.previewLines, 10, "valid fields preserved");
   assert.equal(snap.display.defaults?.diffIndicators, undefined, "diffIndicators stripped from canonical display");
-  assert.equal(snap.display.tools?.rg, undefined, "tool with only diffIndicators is dropped entirely");
+  assert.equal(snap.display.tools?.read, undefined, "tool with only diffIndicators is dropped entirely");
 }
 
 // ── 2. Production snapshot: migration detection for motion: "reduced" ──
@@ -179,7 +179,7 @@ function harness(snapshotOverrides = {}, serviceOverrides = {}) {
   const agentDisplay = { motion: "reduced", defaults: { previewLines: 10 } };
   const snapshots = new Map([
     ["agent", migrationSnapshot("agent", agentDisplay, changes, true)],
-    ["project", plainSnapshot("project", { families: { search: { resultMode: "preview" } } })],
+    ["project", plainSnapshot("project", { families: { filesystem: { resultMode: "preview" } } })],
     ...Object.entries(snapshotOverrides).map(([scope, snap]) => [scope, snap]),
   ]);
   const calls = [];
@@ -425,7 +425,7 @@ function render(manager, width = 120) {
     version: 2,
     display: {
       defaults: { diffIndicators: "bars" },
-      families: { search: { diffIndicators: "none" } },
+      families: { filesystem: { diffIndicators: "none" } },
       tools: { edit: { diffIndicators: "classic" } },
     },
   });

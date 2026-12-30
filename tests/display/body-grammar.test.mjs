@@ -7,8 +7,6 @@ import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
   createBashToolDefinition,
-  createFindToolDefinition,
-  createGrepToolDefinition,
   createLsToolDefinition,
   createReadToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -177,26 +175,6 @@ function assertNoTrailingEmptyRow(lines, label) {
   assert.equal(rendered.length, 1, "collapsed ls renders exactly one row");
   assert.match(rendered[0], /3 files/, "the inline summary states the file count");
   runtime.dispose();
-
-  const find = decorateBuiltinDefinition(createFindToolDefinition(TMP), TMP, runtime);
-  const findResult = {
-    content: [{ type: "text", text: `${join(TMP, "src", "a.ts")}\n${join(TMP, "src", "b.ts")}` }],
-    details: { files: 2 },
-  };
-  const findComponent = find.renderResult(findResult, { expanded: false, isPartial: false }, plainTheme, makeCtx({ pattern: "*.ts", path: "src" }));
-  const findRendered = renderLines(findComponent);
-  assert.equal(findRendered.length, 1, "collapsed find renders exactly one row");
-  assert.match(findRendered[0], /2 files in src/, "the inline summary states the count and the root");
-
-  const emptyFind = find.renderResult(
-    { content: [{ type: "text", text: "" }], details: { files: 0 } },
-    { expanded: false, isPartial: false },
-    plainTheme,
-    makeCtx({ pattern: "*.xyz", path: "src" }),
-  );
-  const emptyRendered = renderLines(emptyFind);
-  assert.equal(emptyRendered.length, 1, "an empty find still renders one row");
-  assert.match(emptyRendered[0], /No files found/, "the inline summary states no match");
 }
 
 {
@@ -219,21 +197,6 @@ function assertNoTrailingEmptyRow(lines, label) {
   assert.equal(rendered.length, 1, "collapsed todo renders exactly one row");
   assert.match(rendered[0], /1 of 4 done/, "the inline summary states the total and completed count");
   assert.ok(!rendered[0].includes("action=set"), "no key=value metadata noise in the row");
-  runtime.dispose();
-}
-
-{
-  const runtime = newRuntime();
-  const grep = decorateBuiltinDefinition(createGrepToolDefinition(TMP), TMP, runtime);
-  const lines = Array.from({ length: 12 }, (_, i) => `${join(TMP, "src", `f${i}.ts`)}:${i + 1}:needle();`);
-  const result = {
-    content: [{ type: "text", text: lines.join("\n") }],
-    details: { matches: 12, files: 12 },
-  };
-  const component = grep.renderResult(result, { expanded: false, isPartial: false }, plainTheme, makeCtx({ pattern: "needle" }));
-  const rendered = renderLines(component);
-  assert.equal(rendered.length, 1, "collapsed grep renders exactly one row");
-  assert.match(rendered[0], /12 matches in 12 files/, "the inline summary states matches and files");
   runtime.dispose();
 }
 

@@ -115,10 +115,10 @@ for (const entry of DISPLAY_CATALOG) {
   for (const [themeName, theme] of themes) {
     const description = {
       version: 1,
-      tool: "rg",
-      family: "search",
+      tool: "read",
+      family: "filesystem",
       lifecycle: "completed",
-      title: "TEXT SEARCH",
+      title: "READ",
       target: "src/target.ts",
       rows: [],
     };
@@ -136,11 +136,11 @@ for (const entry of DISPLAY_CATALOG) {
   for (const [themeName, theme] of themes) {
     const description = {
       version: 1,
-      tool: "rg",
-      family: "search",
+      tool: "read",
+      family: "filesystem",
       lifecycle: "completed",
       qualifiers: ["truncated"],
-      title: "TEXT SEARCH",
+      title: "READ",
       target: "src/target.ts",
       rows: [{ text: "truncated result" }],
       preview: { text: "visible\nhidden\nmore hidden\n", omittedLines: 50 },
@@ -212,10 +212,10 @@ for (const secret of secretValues) {
   for (const [themeName, theme] of themes) {
     const description = {
       version: 1,
-      tool: "rg",
-      family: "search",
+      tool: "read",
+      family: "filesystem",
       lifecycle: "failed",
-      title: "TEXT SEARCH",
+      title: "READ",
       target: "src/target.ts",
       rows: [{ text: secret }],
       error: secret,
@@ -240,10 +240,10 @@ for (const secret of secretValues) {
   for (const malicious of maliciousInputs) {
     const description = {
       version: 1,
-      tool: "rg",
-      family: "search",
+      tool: "read",
+      family: "filesystem",
       lifecycle: "completed",
-      title: "SEARCH",
+      title: "READ",
       target: malicious,
       rows: [{ text: malicious }],
     };
@@ -386,10 +386,10 @@ for (const themeFile of ["pi-square-theme-dark.json", "pi-square-theme-light.jso
     for (const lifecycle of ["failed", "aborted"]) {
       const description = {
         version: 1,
-        tool: "rg",
-        family: "search",
+        tool: "read",
+        family: "filesystem",
         lifecycle,
-        title: "SEARCH",
+        title: "READ",
         target: "src/target.ts",
         rows: [{ text: "result content" }],
         ...(lifecycle === "failed" ? { error: "Bearer secret-hidden" } : {}),
@@ -544,12 +544,12 @@ for (const themeFile of ["pi-square-theme-dark.json", "pi-square-theme-light.jso
   for (const qualifier of OPERATIONAL_QUALIFIERS) {
     const description = {
       version: 1,
-      tool: "rg",
-      family: "search",
+      tool: "read",
+      family: "filesystem",
       lifecycle: qualifier === "warning" ? "completed" : "running",
       qualifiers: [qualifier],
-      title: "Text search",
-      target: "needle",
+      title: "Read",
+      target: "src/target.ts",
     };
     for (const [themeName, theme] of themes) {
       const plain = stripVTControlCharacters(
@@ -593,7 +593,7 @@ for (const themeFile of ["pi-square-theme-dark.json", "pi-square-theme-light.jso
 
 {
   // Pi built-ins are decorated by builtins.ts and covered by their own suites.
-  const builtins = new Set(["read", "ls", "edit", "write", "find", "grep", "bash"]);
+  const builtins = new Set(["read", "ls", "edit", "write", "bash"]);
   const runtime = new DisplayRuntime(structuredClone(DEFAULT_CONFIG), {
     environment: { isTTY: false, test: true },
   });
