@@ -96,9 +96,23 @@ warning tone:
 
 The same records, plus one `CONTENT` section for each successful URL with the
 sanitized page text bounded by the policy. Sanitization removes the reader's
-`URL:` and `Usage:` header block and converts Markdown link syntax to the link
-text followed by the muted host. The `REQUEST` and `SUMMARY` sections are
-removed, and `retried` is never rendered.
+`URL:`, `Usage:`, `Published:`, and `Warning:` header block and converts
+Markdown link syntax to the link text followed by the muted host. The `REQUEST`
+and `SUMMARY` sections are removed, and `retried` is never rendered.
+
+The optional `target_selector`, `remove_selector`, and `wait_for_selector`
+inputs are normalized to comma-separated lists and sent as the
+`X-Target-Selector`, `X-Remove-Selector`, and `X-Wait-For-Selector` headers.
+`retain_links` sends `X-Retain-Links` only when set, and `strip_images: true`
+sends `X-Retain-Images: none` and cannot be combined with `describe_images`.
+Selectors containing newlines or control characters are rejected before any
+request.
+
+Reader `publishedTime` renders as `Published:` in the page metadata and as a
+muted `published` value in the record body. A reader `warning` is collapsed to
+one line, capped at 300 characters, rendered as `Warning:` before the page
+body, listed in the expanded `Warnings` section, and raises the `warning`
+qualifier.
 
 ## Acceptance criteria
 
@@ -107,14 +121,17 @@ removed, and `retried` is never rendered.
    warning tone.
 3. The collapsed entry is one row; it contains no page content and no reader
    header block.
-4. The expanded `CONTENT` section contains no `URL:` or `Usage:` row and no
-   raw Markdown link syntax.
+4. The expanded `CONTENT` section contains no `URL:`, `Usage:`, `Published:`,
+   or `Warning:` row and no raw Markdown link syntax.
 5. `tokens`, `usage`, and `retried` are never printed as key-value pairs, and
    the token count appears once.
 6. The inline summary states the fetched and requested page counts, and sets
    the `partial` or `truncated` qualifier when applicable.
-7. The model-facing text is unchanged.
-8. Every state is bounded at 39, 40, 63, 64, 80, 99, 100, and 120 columns in
+7. The model-facing text is unchanged when no warning or publication time is
+   returned.
+8. Optional selectors and media flags reach the reader request headers, and
+   `strip_images` with `describe_images` is rejected before any request.
+9. Every state is bounded at 39, 40, 63, 64, 80, 99, 100, and 120 columns in
    both bundled themes.
 
 ## Out of scope

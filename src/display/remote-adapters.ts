@@ -67,12 +67,13 @@ function urlHost(url: string): string {
 }
 
 /**
- * Strip the Jina reader header block (`URL:`, `Usage:`) and convert
- * Markdown link syntax `[text](url)` to `text` for display.
+ * Strip the Jina reader header block (`URL:`, `Usage:`, `Published:`,
+ * `Warning:`) and convert Markdown link syntax `[text](url)` to `text` for
+ * display.
  */
 function sanitizeWebFetchContent(text: string): string {
   return text
-    .replace(/^(URL:|Usage:).*$/gm, "")
+    .replace(/^(URL:|Usage:|Published:|Warning:).*$/gm, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -85,10 +86,15 @@ function webRecordItems(name: string, details: UnknownRecord, expanded: boolean)
     return asArray(details.results).map((value, index) => {
       const item = asRecord(value);
       const url = stringOf(item.url) ?? "";
+      const bodyParts = [displayUrl(url)];
+      const date = stringOf(item.date);
+      const source = stringOf(item.source);
+      if (date) bodyParts.push(date);
+      if (source) bodyParts.push(source);
       const provenance = multiQuery && expanded && stringOf(item.provenance) ? `    [${stringOf(item.provenance)}]` : "";
       return {
         title: `${index + 1}  ${stringOf(item.title) ?? urlHost(url) ?? "Untitled"}`,
-        body: displayUrl(url) + provenance,
+        body: bodyParts.join(" \u00b7 ") + provenance,
         bodyTone: "muted" as DisplayTone,
       };
     });
@@ -103,6 +109,8 @@ function webRecordItems(name: string, details: UnknownRecord, expanded: boolean)
       const tokens = typeof page.tokens === "number" ? page.tokens : undefined;
       if (lines !== undefined) parts.push(`${lines} lines`);
       if (tokens !== undefined) parts.push(`${tokens} tokens`);
+      const publishedTime = stringOf(page.publishedTime);
+      if (publishedTime) parts.push(`published ${publishedTime}`);
       const error = stringOf(page.error);
       return {
         title: `${index + 1}  ${error ? "Not fetched" : title}`,
@@ -232,10 +240,16 @@ function webOptionRow(name: string, args: UnknownRecord): string | undefined {
     if (typeof args.language === "string") parts.push(`lang ${args.language}`);
     if (typeof args.country === "string") parts.push(`country ${args.country}`);
     if (args.no_cache === true) parts.push("cache bypassed");
+    if (typeof args.kind === "string" && args.kind !== "web") parts.push(`kind ${args.kind}`);
   } else if (name === "web_fetch") {
     if (typeof args.mode === "string" && args.mode !== "readable") parts.push(`mode ${args.mode}`);
     if (typeof args.max_tokens === "number") parts.push(`max ${args.max_tokens} tokens`);
     if (args.no_cache === true) parts.push("cache bypassed");
+    if (typeof args.target_selector === "string") parts.push(`target ${args.target_selector}`);
+    if (typeof args.remove_selector === "string") parts.push(`remove ${args.remove_selector}`);
+    if (typeof args.wait_for_selector === "string") parts.push(`wait ${args.wait_for_selector}`);
+    if (typeof args.retain_links === "string") parts.push(`retain_links ${args.retain_links}`);
+    if (args.strip_images === true) parts.push("strip_images");
   } else if (name === "library_search") {
     if (typeof args.mode === "string" && args.mode !== "quality") parts.push(`mode ${args.mode}`);
     if (typeof args.limit === "number") parts.push(`limit ${args.limit}`);
@@ -323,7 +337,11 @@ function webDescribeResult(
     });
   }
 
-  const hasWarning = name === "web_search" && typeof details.failed === "number" && details.failed > 0;
+  const hasWarning = (name === "web_search" && typeof details.failed === "number" && details.failed > 0)
+    || (name === "web_fetch" && (
+      (typeof details.warningCount === "number" && details.warningCount > 0)
+      || asArray(details.pages).some((value) => Boolean(stringOf(asRecord(value).warning)))
+    ));
 
   // ── Truncation ─────────────────────────────────────────────────
   const isTruncated = details.truncated === true
@@ -375,6 +393,16 @@ function webDescribeResult(
     }
     // Web fetch: sanitized content per page
     if (name === "web_fetch") {
+      const warnings: DisplayRecordItem[] = [];
+      for (const value of asArray(details.pages)) {
+        const p = asRecord(value);
+        const warning = stringOf(p.warning);
+        if (!warning) continue;
+        warnings.push({ title: urlHost(stringOf(p.url) ?? ""), body: warning, bodyTone: "warning" as DisplayTone });
+      }
+      if (warnings.length > 0) {
+        expandedExtras.push({ title: "Warnings", blocks: [{ kind: "records", items: warnings }] });
+      }
       const pages: DisplayRecordItem[] = [];
       for (const value of asArray(details.pages)) {
         const p = asRecord(value);

@@ -127,8 +127,15 @@ only in the expanded body, at the end of the URL row:
 ```
 
 Request options that the header does not show — `limit`, `sites`, `country`,
-`language`, `no_cache` — appear as one bounded muted row above the section,
-and only when the model set them.
+`language`, `no_cache`, `kind` — appear as one bounded muted row above the
+section, and only when the model set them. `kind: "news"` requests news results
+and is billed by the provider at a higher rate (5×); the default `"web"` sends
+no `type` field.
+
+When the provider returns a result date or source, the expanded record carries
+the date and source after the URL, and the model-facing text adds one combined
+`Date:` / `Source:` meta row for that result. Results without those fields keep
+the plain record and text unchanged.
 
 ### Failure
 
@@ -162,10 +169,12 @@ token, or authorization header ever appears in any row.
    row, and no `REQUEST` or `SUMMARY` section.
 7. No key-value pair is printed for `url` or `provenance`, and no credential
    ever appears.
-8. The model-facing text is unchanged.
+8. The model-facing text is unchanged when no result date or source is
+   returned.
 9. Every state is bounded at 39, 40, 63, 64, 80, 99, 100, and 120 columns in
    both bundled themes.
 
 ## Out of scope
 
-- Changing the provider, the merge algorithm, or the model-facing text.
+- Changing the provider, the merge algorithm, or the model-facing text for
+  results without date or source metadata.

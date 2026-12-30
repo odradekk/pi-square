@@ -1,5 +1,5 @@
 import { fetchJson } from "../shared/http";
-import { JINA_READER_URL, JINA_URL } from "../types";
+import { JINA_READER_URL, JINA_URL, type WebFetchRetainLinks, type WebSearchKind } from "../types";
 
 // === Search ===
 
@@ -7,6 +7,8 @@ export interface JinaSearchEntry {
   title: string;
   url: string;
   description: string;
+  date?: string;
+  source?: string;
 }
 
 export interface SearchJinaParams {
@@ -17,6 +19,7 @@ export interface SearchJinaParams {
   language?: string;
   country?: string;
   noCache?: boolean;
+  kind?: WebSearchKind;
   signal?: AbortSignal;
 }
 
@@ -32,12 +35,12 @@ export function isValidHttpUrl(value: unknown): value is string {
 
 /**
  * Sends a POST search request to Jina and normalizes the `data` array into
- * entries with title, url, and description. Discards entries without a valid
- * HTTP(S) URL, coerces absent title/description to empty strings, and never
- * retains a `content` field.
+ * entries with title, url, description, and optional publication date and
+ * source. Discards entries without a valid HTTP(S) URL, coerces absent
+ * title/description to empty strings, and never retains a `content` field.
  */
 export async function searchJina(params: SearchJinaParams): Promise<JinaSearchEntry[]> {
-  const { query, apiKey, count, sites = [], language, country, noCache, signal } = params;
+  const { query, apiKey, count, sites = [], language, country, noCache, kind, signal } = params;
 
   const url = new URL(JINA_URL);
   for (const site of sites) {
@@ -57,6 +60,7 @@ export async function searchJina(params: SearchJinaParams): Promise<JinaSearchEn
   const body: Record<string, unknown> = { q: query, num: count };
   if (language) body.hl = language;
   if (country) body.gl = country;
+  if (kind === "news") body.type = "news";
 
   const data = await fetchJson<any>(url.toString(), {
     method: "POST",
@@ -68,11 +72,19 @@ export async function searchJina(params: SearchJinaParams): Promise<JinaSearchEn
   const entries = Array.isArray(data?.data) ? data.data : [];
   return entries
     .filter((entry: any) => isValidHttpUrl(entry?.url))
-    .map((entry: any) => ({
-      title: typeof entry.title === "string" ? entry.title : "",
-      url: entry.url,
-      description: typeof entry.description === "string" ? entry.description : "",
-    }));
+    .map((entry: any) => {
+      const rawDate = entry.date ?? entry.publishedTime;
+      const date = typeof rawDate === "string" && rawDate.trim() ? rawDate.trim() : undefined;
+      const source = typeof entry.source === "string" && entry.source.trim() ? entry.source.trim() : undefined;
+      const normalized: JinaSearchEntry = {
+        title: typeof entry.title === "string" ? entry.title : "",
+        url: entry.url,
+        description: typeof entry.description === "string" ? entry.description : "",
+      };
+      if (date) normalized.date = date;
+      if (source) normalized.source = source;
+      return normalized;
+    });
 }
 
 // === Reader ===
@@ -101,6 +113,8 @@ export interface JinaPageContent {
   tokenUsage?: JinaTokenUsage;
   links?: JinaLinkSummary[];
   images?: JinaImageSummary[];
+  warning?: string;
+  publishedTime?: string;
 }
 
 export interface FetchJinaOptions {
@@ -109,6 +123,11 @@ export interface FetchJinaOptions {
   noCache?: boolean;
   includeLinks?: boolean;
   describeImages?: boolean;
+  targetSelector?: string;
+  removeSelector?: string;
+  waitForSelector?: string;
+  retainLinks?: WebFetchRetainLinks;
+  stripImages?: boolean;
   /** Retry-only: forces browser engine, no-cache, timeout, and timing. */
   browser?: boolean;
   timeout?: number;
@@ -171,9 +190,11 @@ function normalizeImages(value: unknown): JinaImageSummary[] | undefined {
 }
 
 /**
- * Requests a single page from Jina Reader and normalizes the JSON envelope
- * into title, final URL, description, content, token usage, links, and images.
- * Non-2xx responses throw `HttpError` with the opaque body text.
+ * Requests a single page from Jina Reader by POSTing `{ url }` to the reader
+ * endpoint so URL fragments stay intact, and normalizes the JSON envelope into
+ * title, final URL, description, content, token usage, links, images, and
+ * optional warning/publication metadata. Non-2xx responses throw `HttpError`
+ * with the opaque body text.
  */
 export async function fetchJinaPage(
   url: string,
@@ -184,6 +205,7 @@ export async function fetchJinaPage(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     Accept: "application/json",
+    "Content-Type": "application/json",
     "X-Respond-With": options.mode === "readable" ? "content" : "markdown",
     "X-Max-Tokens": String(options.maxTokens),
   };
@@ -195,6 +217,11 @@ export async function fetchJinaPage(
     headers["X-With-Generated-Alt"] = "true";
     headers["X-With-Images-Summary"] = "true";
   }
+  if (options.targetSelector) headers["X-Target-Selector"] = options.targetSelector;
+  if (options.removeSelector) headers["X-Remove-Selector"] = options.removeSelector;
+  if (options.waitForSelector) headers["X-Wait-For-Selector"] = options.waitForSelector;
+  if (options.retainLinks !== undefined) headers["X-Retain-Links"] = options.retainLinks;
+  if (options.stripImages) headers["X-Retain-Images"] = "none";
   if (options.browser) {
     headers["X-Engine"] = "browser";
     headers["X-Timeout"] = String(options.timeout ?? 30);
@@ -203,10 +230,20 @@ export async function fetchJinaPage(
     }
   }
 
-  const data = await fetchJson<any>(`${JINA_READER_URL}${url}`, { headers, signal });
+  const data = await fetchJson<any>(JINA_READER_URL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ url }),
+    signal,
+  });
   const payload = data?.data ?? data ?? {};
 
-  return {
+  const warning = typeof payload.warning === "string" && payload.warning.trim() ? payload.warning.trim() : undefined;
+  const publishedTime = typeof payload.publishedTime === "string" && payload.publishedTime.trim()
+    ? payload.publishedTime.trim()
+    : undefined;
+
+  const page: JinaPageContent = {
     title: typeof payload.title === "string" ? payload.title : "",
     finalUrl: typeof payload.url === "string" ? payload.url : url,
     description: typeof payload.description === "string" ? payload.description : "",
@@ -215,4 +252,7 @@ export async function fetchJinaPage(
     links: normalizeLinks(payload.links),
     images: normalizeImages(payload.images),
   };
+  if (warning) page.warning = warning;
+  if (publishedTime) page.publishedTime = publishedTime;
+  return page;
 }

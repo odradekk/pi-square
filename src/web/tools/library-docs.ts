@@ -188,7 +188,7 @@ export function createLibraryDocsToolDefinition() {
           description: `Local content budget in tokens (default: ${DEFAULT_LIBRARY_DOCS_MAX_TOKENS}, range ${MIN_LIBRARY_DOCS_MAX_TOKENS}-${MAX_LIBRARY_DOCS_MAX_TOKENS}). Not sent upstream.`,
         }),
       ),
-    }),
+    }, { additionalProperties: false }),
     async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void) {
       const libraryId = String(params.libraryId ?? "").trim();
       const query = String(params.query ?? "").trim();

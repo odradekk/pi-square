@@ -12,6 +12,7 @@ import {
   DEFAULT_WEB_FETCH_MODE,
   DEFAULT_WEB_FETCH_MAX_TOKENS,
   WEB_FETCH_MODES,
+  WEB_FETCH_RETAIN_LINKS,
   WEB_FETCH_RETRY_TIMEOUT,
   WEB_FETCH_THIN_CONTENT_THRESHOLD,
   MAX_WEB_FETCH_MAX_TOKENS,
@@ -21,6 +22,7 @@ import {
   type WebFetchFailedUrl,
   type WebFetchMode,
   type WebFetchPageMeta,
+  type WebFetchRetainLinks,
 } from "../types";
 
 function countNonWhitespace(text: string): number {
@@ -52,6 +54,45 @@ function formatTokenUsage(usage: JinaPageContent["tokenUsage"]): string | undefi
     return `${usage.promptTokens ?? 0}+${usage.completionTokens ?? 0} tokens`;
   }
   return undefined;
+}
+
+const MAX_WARNING_LENGTH = 300;
+const MAX_SELECTOR_LENGTH = 500;
+const SELECTOR_CONTROL_PATTERN = /[\r\n\0-\x1f\x7f]/;
+
+function formatPageWarning(warning: string): string {
+  const singleLine = warning.replace(/\s+/g, " ").trim();
+  return singleLine.length > MAX_WARNING_LENGTH ? singleLine.slice(0, MAX_WARNING_LENGTH) : singleLine;
+}
+
+interface SelectorNormalization {
+  value?: string;
+  error?: string;
+}
+
+function normalizeSelector(value: unknown, field: string): SelectorNormalization {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "string") return { error: `${field} must be a string` };
+  if (SELECTOR_CONTROL_PATTERN.test(value)) return { error: `${field} must not contain newlines or control characters` };
+  const normalized = value.split(",").map((part) => part.trim()).filter(Boolean).join(", ");
+  if (!normalized) return { error: `${field} must contain at least one selector` };
+  if (normalized.length > MAX_SELECTOR_LENGTH) return { error: `${field} must be at most ${MAX_SELECTOR_LENGTH} characters` };
+  return { value: normalized };
+}
+
+function webFetchInputError(urls: string[], message: string) {
+  return {
+    content: [{ type: "text" as const, text: `Error: ${message}` }],
+    details: {
+      urls,
+      succeeded: 0,
+      failed: 0,
+      results: [],
+      failedUrls: [],
+      phase: "done",
+      error: message,
+    } as WebFetchDetails,
+  };
 }
 
 interface WebFetchOutcome {
@@ -101,7 +142,7 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
     name: "web_fetch",
     label: "Web fetch",
     description:
-      "Retrieve readable or full Markdown for one to five URLs via Jina Reader. Preserves input order, permits partial URL failure, and retries once on transient failure or thin content. Returns page metadata, content, and optional link/image summaries.",
+      "Retrieve readable or full Markdown for one to five URLs via Jina Reader. Preserves input order, permits partial URL failure, and retries once on transient failure or thin content. Returns page metadata, content, optional link/image summaries, and reader warnings or publication times when present. Optional selector headers target, remove, or wait for DOM content.",
     promptSnippet: "Use web_fetch to read the content of web pages (1-5 URLs). Returns Markdown with metadata.",
     parameters: Type.Object({
       urls: Type.Array(Type.String(), {
@@ -122,7 +163,38 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
       no_cache: Type.Optional(Type.Boolean({ description: "Bypass Jina cache when true" })),
       include_links: Type.Optional(Type.Boolean({ description: "Include a links summary when true" })),
       describe_images: Type.Optional(Type.Boolean({ description: "Include generated alt text and an images summary when true" })),
-    }),
+      target_selector: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: MAX_SELECTOR_LENGTH,
+          description: "CSS selector for the content area to extract (comma-separated selectors are normalized)",
+        }),
+      ),
+      remove_selector: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: MAX_SELECTOR_LENGTH,
+          description: "CSS selector for elements to remove from the page (comma-separated selectors are normalized)",
+        }),
+      ),
+      wait_for_selector: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: MAX_SELECTOR_LENGTH,
+          description: "CSS selector to wait for before reading the page (comma-separated selectors are normalized)",
+        }),
+      ),
+      retain_links: Type.Optional(
+        StringEnum(WEB_FETCH_RETAIN_LINKS, {
+          description: `"all", "text", or "none" controls link retention; omitted unless explicitly set`,
+        }),
+      ),
+      strip_images: Type.Optional(
+        Type.Boolean({
+          description: "Remove images from the extracted content when true (sends X-Retain-Images: none); cannot be combined with describe_images",
+        }),
+      ),
+    }, { additionalProperties: false }),
     async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void) {
       const rawUrls = (params.urls ?? [])
         .map((u: unknown) => String(u).trim())
@@ -172,6 +244,19 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         };
       }
 
+      if (params.strip_images === true && params.describe_images === true) {
+        return webFetchInputError(urls, "strip_images and describe_images cannot both be true");
+      }
+      if (params.retain_links !== undefined && !WEB_FETCH_RETAIN_LINKS.includes(params.retain_links)) {
+        return webFetchInputError(urls, "retain_links must be \"all\", \"text\", or \"none\"");
+      }
+      const targetSelector = normalizeSelector(params.target_selector, "target_selector");
+      if (targetSelector.error) return webFetchInputError(urls, targetSelector.error);
+      const removeSelector = normalizeSelector(params.remove_selector, "remove_selector");
+      if (removeSelector.error) return webFetchInputError(urls, removeSelector.error);
+      const waitForSelector = normalizeSelector(params.wait_for_selector, "wait_for_selector");
+      if (waitForSelector.error) return webFetchInputError(urls, waitForSelector.error);
+
       const apiKey = getServiceKey("jina", "JINA_API_KEY");
       if (!apiKey) {
         return {
@@ -199,6 +284,11 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         noCache: params.no_cache,
         includeLinks: params.include_links,
         describeImages: params.describe_images,
+        ...(targetSelector.value ? { targetSelector: targetSelector.value } : {}),
+        ...(removeSelector.value ? { removeSelector: removeSelector.value } : {}),
+        ...(waitForSelector.value ? { waitForSelector: waitForSelector.value } : {}),
+        ...(params.retain_links !== undefined ? { retainLinks: params.retain_links as WebFetchRetainLinks } : {}),
+        ...(params.strip_images === true ? { stripImages: true } : {}),
       };
 
       onUpdate?.({
@@ -213,6 +303,7 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         const pages: WebFetchDisplayPage[] = [];
         const results: WebFetchPageMeta[] = [];
         const failedUrls: WebFetchFailedUrl[] = [];
+        let warningCount = 0;
 
         for (const outcome of outcomes) {
           if (outcome.result) {
@@ -243,6 +334,11 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
             if (page.finalUrl && page.finalUrl !== outcome.url) displayPage.finalUrl = page.finalUrl;
             if (tokens !== undefined) displayPage.tokens = tokens;
             if (usage) displayPage.usage = usage;
+            if (page.publishedTime) displayPage.publishedTime = page.publishedTime;
+            if (page.warning) {
+              displayPage.warning = formatPageWarning(page.warning);
+              warningCount += 1;
+            }
             pages.push(displayPage);
           } else {
             parts.push(`## ${shortenUrl(outcome.url)}\n\n[Failed: ${outcome.error}]`);
@@ -293,6 +389,7 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
             results,
             failedUrls,
             pages,
+            ...(warningCount > 0 ? { warningCount } : {}),
             phase: "done",
           } as WebFetchDetails,
         };
@@ -345,8 +442,10 @@ function serializePage(url: string, page: JinaPageContent, params: any): { text:
   if (page.description) {
     lines.push(`Description: ${page.description}`);
   }
+  if (page.publishedTime) lines.push(`Published: ${page.publishedTime}`);
   const usage = formatTokenUsage(page.tokenUsage);
   if (usage) lines.push(`Usage: ${usage}`);
+  if (page.warning) lines.push(`Warning: ${formatPageWarning(page.warning)}`);
   lines.push("");
   // The body (page content plus optional links/images sections) begins right
   // after the metadata header and its trailing blank line.
