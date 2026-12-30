@@ -1,8 +1,9 @@
 /**
- * Exhaustive display catalog for every model-callable tool.
+ * Display catalog for every model-callable tool that pi-square presents.
  *
- * Each built-in Pi tool and every pi-square extension tool has exactly one
- * entry with a fixed family.
+ * Each pi-square extension tool and each Pi built-in tool whose renderer
+ * pi-square owns has exactly one entry with a fixed family. The decorated Pi
+ * built-ins are read, ls, edit, write, and non-Windows bash.
  * Platform shell ownership is recorded for bash (non-Windows) and pwsh (Windows).
  */
 

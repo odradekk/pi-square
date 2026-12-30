@@ -138,6 +138,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
+// ─── 3. Empty result shows explicit message ─────────────────────────
 
 {
   const runtime = newRuntime();
@@ -156,11 +157,10 @@ function newRuntime() {
   assert.match(lsText, /Empty directory/, "empty ls result shows 'Empty directory'");
   assert.doesNotMatch(lsText, /Entries/, "empty ls result has no entries section");
 
-
   runtime.dispose();
 }
 
-// ─── 5. Error result distinct from empty result ─────────────────────
+// ─── 4. Error result distinct from empty result ─────────────────────
 
 {
   const runtime = newRuntime();
@@ -182,7 +182,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 6. Collapsed shows compact paths, expanded adds summary ────────
+// ─── 5. Collapsed shows compact paths, expanded adds summary ────────
 
 {
   const runtime = newRuntime();
@@ -220,7 +220,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 7. Large path set collapses with omission count ────────────────
+// ─── 6. Large path set collapses with omission count ────────────────
 
 {
   const runtime = newRuntime();
@@ -246,7 +246,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 8. Bounded at all widths ───────────────────────────────────────
+// ─── 7. Bounded at all widths ───────────────────────────────────────
 
 {
   const runtime = newRuntime();
@@ -268,7 +268,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 9. Family is filesystem for ls ─────────────────────────────────
+// ─── 8. Family is filesystem for ls ─────────────────────────────────
 
 {
   const runtime = newRuntime();
@@ -288,7 +288,7 @@ function newRuntime() {
   runtime.dispose();
 }
 
-// ─── 13. Execution unchanged for ls ────────────────────────────────
+// ─── 9. Execution unchanged for ls ────────────────────────────────
 
 {
   const runtime = newRuntime();

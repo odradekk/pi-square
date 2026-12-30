@@ -315,7 +315,7 @@ const EXPECTED_TITLES = {
   // Every candidate stays bounded, even at degenerate widths.
   for (const width of widths) {
     const fitted = fitHeaderRow(
-      { marker: "●", title: "Structural search", target: "src/display/components.ts", targetKind: "path", right: "1.3s" },
+      { marker: "●", title: "Structural preview", target: "src/display/components.ts", targetKind: "path", right: "1.3s" },
       width,
     );
     const left = `● ${fitted.title}${fitted.target ? ` ${fitted.target}` : ""}`;

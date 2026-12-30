@@ -175,7 +175,6 @@ function assertNoTrailingEmptyRow(lines, label) {
   assert.equal(rendered.length, 1, "collapsed ls renders exactly one row");
   assert.match(rendered[0], /3 files/, "the inline summary states the file count");
   runtime.dispose();
-
 }
 
 {
@@ -198,11 +197,6 @@ function assertNoTrailingEmptyRow(lines, label) {
   assert.equal(rendered.length, 1, "collapsed todo renders exactly one row");
   assert.match(rendered[0], /1 of 4 done/, "the inline summary states the total and completed count");
   assert.ok(!rendered[0].includes("action=set"), "no key=value metadata noise in the row");
-  runtime.dispose();
-}
-
-{
-  const runtime = newRuntime();
   runtime.dispose();
 }
 
