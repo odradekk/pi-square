@@ -83,7 +83,9 @@ const suites = [
     .sort()
     .map((name) => `footer/${name}`),
   "web/context7-client.test.mjs",
+  "web/image-download.test.mjs",
   "web/library-search-docs-tools.test.mjs",
+  "web/web-image-search.test.mjs",
   "web/web-search-fetch-tools.test.mjs",
   "anchored-edit/run.mjs",
 ];

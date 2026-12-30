@@ -99,6 +99,7 @@ const EXPECTED_TITLES = {
   bash: "Bash",
   pwsh: "PowerShell",
   web_search: "Web search",
+  web_image_search: "Image search",
   web_fetch: "Web fetch",
   library_search: "Library search",
   library_docs: "Library docs",

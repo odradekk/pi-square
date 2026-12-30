@@ -1,7 +1,7 @@
 # Remote Expanded Results
 
-Scope: `web_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`
-Parent tools: all five.
+Scope: `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`
+Parent tools: all six.
 Primary family contract: remote identity and provenance first, bounded remote content second, failures and retries explicit.
 
 ## Shared remote grammar
@@ -32,6 +32,23 @@ Rules:
 - Provider-authored links are sanitized before display; only safe HTTP(S) values remain link-like.
 - Partial query failure is a warning section, not a silent omission.
 
+## web_image_search
+
+Expanded sections:
+
+- `ERROR` for missing key, input validation, abort, provider, or network failures.
+- `RESULTS`: numbered image records with title, host, dimensions, image URL, and optional engine/source or tile problem.
+- `OPTIONS`: limit, recency, language, country, focus numbers, and `return_urls` when set.
+- `IMAGES`: `N image(s) attached for the model` as plain text; no bitmap and no base64 payload is rendered.
+- `NOTES`: fallback-path notes (sheets unavailable, recency not applied, non-vision note, omitted images).
+
+Rules:
+
+- The collapsed entry is one row with counts such as `8 images · 1 sheet`.
+- Provider titles and metadata are normalized to single bounded lines; image and page URLs must be valid HTTP(S).
+- Sheet images and focus originals are attached as model content only for vision-capable models and only when `return_urls` is not set.
+- A failed sheet or focus download counts as omitted and never fails the call.
+
 ## web_fetch
 
 Expanded sections:
@@ -48,6 +65,8 @@ Rules:
 - The structured page offsets remain authoritative for body extraction.
 - Thin-content browser retry is visible as metadata, not as hidden mutation of source.
 - Unsafe source-authored links are neutralized in display copies only.
+- `screenshot` and `pageshot` results add a `Screenshots` section with the attached-image summary and a `Notes` section for degraded capture. Records state the capture mode, dimensions, and attachment state instead of line/token counts.
+- Question requests mark records as `excerpt` or `full page`, show the question in the option row, and place fallback reasons in the `Notes` section.
 
 ## library_search
 

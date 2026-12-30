@@ -3,7 +3,17 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { getServiceKey } from "../shared/auth";
 import { HttpError, errorMessage, isAbortError } from "../shared/errors";
-import { fetchJinaPage, isValidHttpUrl, type FetchJinaOptions, type JinaPageContent } from "../clients/jina";
+import {
+  fetchJinaPage,
+  fetchJinaQuestion,
+  fetchJinaScreenshot,
+  isValidHttpUrl,
+  JinaQuestionIncompleteError,
+  JinaSvipFallbackError,
+  type FetchJinaOptions,
+  type JinaPageContent,
+} from "../clients/jina";
+import { downloadImage, prepareImageContent, supportsVision, type PreparedImageContent } from "../shared/image-download";
 import {
   MAX_PROVIDER_DATE_CODE_POINTS,
   MAX_PROVIDER_WARNING_CODE_POINTS,
@@ -14,18 +24,28 @@ import {
 import {
   DEFAULT_WEB_FETCH_MODE,
   DEFAULT_WEB_FETCH_MAX_TOKENS,
+  DEFAULT_WEB_FETCH_PASSAGES,
+  DEFAULT_WEB_FETCH_PASSAGE_SIZE,
+  MAX_WEB_FETCH_MAX_TOKENS,
+  MAX_WEB_FETCH_PASSAGES,
+  MAX_WEB_FETCH_PASSAGE_SIZE,
+  MIN_WEB_FETCH_MAX_TOKENS,
+  MIN_WEB_FETCH_PASSAGES,
+  MIN_WEB_FETCH_PASSAGE_SIZE,
+  WEB_FETCH_MAX_SCREENSHOT_URLS,
   WEB_FETCH_MODES,
+  WEB_FETCH_QUESTION_MAX_LENGTH,
   WEB_FETCH_RETAIN_LINKS,
   WEB_FETCH_RETRY_TIMEOUT,
   WEB_FETCH_THIN_CONTENT_THRESHOLD,
-  MAX_WEB_FETCH_MAX_TOKENS,
-  MIN_WEB_FETCH_MAX_TOKENS,
+  type WebFetchContentMode,
   type WebFetchDetails,
   type WebFetchDisplayPage,
   type WebFetchFailedUrl,
   type WebFetchMode,
   type WebFetchPageMeta,
   type WebFetchRetainLinks,
+  type WebFetchScreenshotMode,
 } from "../types";
 
 function countNonWhitespace(text: string): number {
@@ -147,17 +167,44 @@ function webFetchInputError(urls: string[], message: string) {
   };
 }
 
+interface WebFetchContentOptions extends FetchJinaOptions {
+  question?: string;
+  passages?: number;
+  passageSize?: number;
+}
+
+interface WebFetchQuestionMeta {
+  question: string;
+  snippetSource: "content" | "full_content";
+  rerankScore?: number;
+  passages?: number;
+  note?: string;
+}
+
+interface WebFetchCaptureMeta {
+  mode: WebFetchScreenshotMode;
+  width?: number;
+  height?: number;
+  mimeType?: string;
+  attached: boolean;
+  source: "inline" | "url" | "content";
+}
+
 interface WebFetchOutcome {
   url: string;
   result?: JinaPageContent;
   error?: string;
   retried: boolean;
+  image?: PreparedImageContent;
+  question?: WebFetchQuestionMeta;
+  capture?: WebFetchCaptureMeta;
+  note?: string;
 }
 
-async function webFetchWithRetry(
+async function webFetchContentWithRetry(
   url: string,
   apiKey: string,
-  options: FetchJinaOptions,
+  options: WebFetchContentOptions,
   signal?: AbortSignal,
 ): Promise<WebFetchOutcome> {
   let retried = false;
@@ -189,12 +236,170 @@ async function webFetchWithRetry(
   }
 }
 
-export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
+function describeQuestionFallback(error: unknown): string {
+  if (error instanceof JinaQuestionIncompleteError) {
+    const reason = error.unrankedReason ? ` (${error.unrankedReason})` : "";
+    return `Question extraction returned no ranked excerpt${reason}`;
+  }
+  if (error instanceof HttpError) return `Question extraction returned HTTP ${error.status}`;
+  const message = errorMessage(error);
+  return message ? `Question extraction failed (${message})` : "Question extraction failed";
+}
+
+async function webFetchWithQuestion(
+  url: string,
+  apiKey: string,
+  options: WebFetchContentOptions,
+  signal?: AbortSignal,
+): Promise<WebFetchOutcome> {
+  if (!options.question) {
+    return webFetchContentWithRetry(url, apiKey, options, signal);
+  }
+  try {
+    const result = await fetchJinaQuestion(url, options.question, apiKey, {
+      passages: options.passages ?? DEFAULT_WEB_FETCH_PASSAGES,
+      passageSize: options.passageSize ?? DEFAULT_WEB_FETCH_PASSAGE_SIZE,
+      noCache: options.noCache,
+      signal,
+    });
+    const content = result.excerpts.map((excerpt) => excerpt.text).join("\n\n");
+    const page: JinaPageContent = {
+      title: result.title,
+      finalUrl: result.url || url,
+      description: "",
+      content,
+    };
+    return {
+      url,
+      result: page,
+      retried: false,
+      question: {
+        question: options.question,
+        snippetSource: "content",
+        rerankScore: result.rerankScore,
+        passages: result.excerpts.length,
+      },
+    };
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    if (!(error instanceof JinaSvipFallbackError)) {
+      return { url, error: formatError(error), retried: false };
+    }
+    const explanation = describeQuestionFallback(error);
+    const fallback = await webFetchContentWithRetry(url, apiKey, options, signal);
+    if (fallback.result) {
+      fallback.question = {
+        question: options.question,
+        snippetSource: "full_content",
+        note: `${explanation}; returned the full page content instead.`,
+      };
+    }
+    return fallback;
+  }
+}
+
+async function fetchScreenshotOutcome(
+  url: string,
+  mode: WebFetchScreenshotMode,
+  apiKey: string,
+  noCache: boolean,
+  vision: boolean,
+  signal: AbortSignal | undefined,
+  download: typeof downloadImage,
+): Promise<WebFetchOutcome> {
+  try {
+    const captured = await fetchJinaScreenshot(url, mode, apiKey, { noCache, signal });
+    const inlineBytes = captured.inline?.bytes;
+    const inlineMime = captured.inline?.mimeType;
+    let bytes = inlineBytes;
+    let mimeType = inlineMime;
+    let source: "inline" | "url" | "content" = inlineBytes ? "inline" : (captured.imageUrl ? "url" : "content");
+    let downloadError: string | undefined;
+    // Non-vision models never need the pixels; skip the anonymous download.
+    if (vision && !bytes && captured.imageUrl) {
+      try {
+        const downloaded = await download(captured.imageUrl, { signal });
+        bytes = downloaded.bytes;
+        mimeType = downloaded.mimeType;
+        source = "url";
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        downloadError = errorMessage(error);
+      }
+    }
+    const page: JinaPageContent = {
+      title: captured.title,
+      finalUrl: captured.url,
+      description: "",
+      content: captured.content,
+    };
+    if (captured.warning) page.warning = captured.warning;
+    if (captured.usage) page.tokenUsage = captured.usage;
+    if (!vision && (inlineBytes || captured.imageUrl)) {
+      return {
+        url,
+        result: page,
+        retried: false,
+        capture: { mode, attached: false, source },
+        note: "[Current model does not support images. The screenshot is omitted from this request.]",
+      };
+    }
+    if (bytes && mimeType) {
+      const prepared = await prepareImageContent(
+        bytes,
+        mimeType,
+        mode === "pageshot" ? { maxWidth: 1024, maxHeight: 6000 } : { maxWidth: 1024, maxHeight: 1024 },
+      );
+      const capture: WebFetchCaptureMeta = {
+        mode,
+        attached: Boolean(prepared),
+        source,
+      };
+      if (prepared) {
+        capture.width = prepared.width;
+        capture.height = prepared.height;
+        capture.mimeType = prepared.content.mimeType;
+      } else {
+        capture.mimeType = mimeType;
+      }
+      const outcome: WebFetchOutcome = { url, result: page, retried: false, capture };
+      if (prepared) outcome.image = prepared;
+      else outcome.note = "The screenshot image could not be prepared for the model.";
+      return outcome;
+    }
+    if (captured.content.trim()) {
+      const note = downloadError
+        ? `Screenshot could not be retrieved (${downloadError}); returned page content instead.`
+        : "Screenshot was unavailable; returned page content instead.";
+      return {
+        url,
+        result: page,
+        retried: false,
+        capture: { mode, attached: false, source: "content" },
+        note,
+      };
+    }
+    return { url, error: downloadError ?? "Screenshot was not returned", retried: false };
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    return { url, error: formatError(error), retried: false };
+  }
+}
+
+export type WebFetchDownloader = typeof downloadImage;
+
+export interface WebFetchDeps {
+  /** Replaces the pinned image download path in tests. */
+  download?: WebFetchDownloader;
+}
+
+export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefinition<any, any> {
+  const download = deps.download ?? downloadImage;
   return {
     name: "web_fetch",
     label: "Web fetch",
     description:
-      "Retrieve readable or full Markdown for one to five URLs via Jina Reader. Preserves input order, permits partial URL failure, and retries once on transient failure or thin content. Returns page metadata, content, optional link/image summaries, and reader warnings or publication times when present. Optional selector headers target, remove, or wait for DOM content.",
+      "Retrieve readable or full Markdown for one to five URLs via Jina Reader. Preserves input order, permits partial URL failure, and retries once on transient failure or thin content. Returns page metadata, content, optional link/image summaries, and reader warnings or publication times when present. Optional selector headers target, remove, or wait for DOM content. Set mode to \"screenshot\" for a viewport capture or \"pageshot\" for a full-page capture: these modes accept at most two URLs, attach the image only for vision models, and silently ignore every content-only option (max_tokens, include_links, describe_images, target_selector, remove_selector, wait_for_selector, retain_links, strip_images, question, passages, passage_size). Set question to receive the best-ranked excerpt for that question instead of the whole page in readable or full mode; do not use question for tables, code blocks, or exact lists.",
     promptSnippet: "Use web_fetch to read the content of web pages (1-5 URLs). Returns Markdown with metadata.",
     parameters: Type.Object({
       urls: Type.Array(Type.String(), {
@@ -203,7 +408,9 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         description: "One to five HTTP(S) URLs to fetch (normalized and de-duplicated, preserving input order)",
       }),
       mode: Type.Optional(
-        StringEnum(WEB_FETCH_MODES, { description: `"readable" extracts main content (default); "full" returns full page Markdown` }),
+        StringEnum(WEB_FETCH_MODES, {
+          description: `"readable" extracts main content (default); "full" returns full page Markdown; "screenshot" captures a viewport screenshot; "pageshot" captures a full-page screenshot; both screenshot modes accept at most two URLs and ignore content-only options`,
+        }),
       ),
       max_tokens: Type.Optional(
         Type.Number({
@@ -246,8 +453,29 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
           description: "Remove images from the extracted content when true (sends X-Retain-Images: none); cannot be combined with describe_images",
         }),
       ),
+      question: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: WEB_FETCH_QUESTION_MAX_LENGTH,
+          description: "Question to answer with the best-ranked page excerpts in readable or full mode; do not use for tables, code blocks, or exact lists; ignored by screenshot modes",
+        }),
+      ),
+      passages: Type.Optional(
+        Type.Number({
+          minimum: MIN_WEB_FETCH_PASSAGES,
+          maximum: MAX_WEB_FETCH_PASSAGES,
+          description: `Number of ranked excerpts requested with question (default: ${DEFAULT_WEB_FETCH_PASSAGES}, range ${MIN_WEB_FETCH_PASSAGES}-${MAX_WEB_FETCH_PASSAGES}); ignored without question`,
+        }),
+      ),
+      passage_size: Type.Optional(
+        Type.Number({
+          minimum: MIN_WEB_FETCH_PASSAGE_SIZE,
+          maximum: MAX_WEB_FETCH_PASSAGE_SIZE,
+          description: `Excerpt chunk size requested with question (default: ${DEFAULT_WEB_FETCH_PASSAGE_SIZE}, range ${MIN_WEB_FETCH_PASSAGE_SIZE}-${MAX_WEB_FETCH_PASSAGE_SIZE}); ignored without question`,
+        }),
+      ),
     }, { additionalProperties: false }),
-    async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void) {
+    async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void, ctx?: unknown) {
       const rawUrls = (params.urls ?? [])
         .map((u: unknown) => String(u).trim())
         .filter(Boolean);
@@ -261,7 +489,15 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         }
       }
 
-      const mode: WebFetchMode = params.mode === "full" ? "full" : DEFAULT_WEB_FETCH_MODE;
+      let mode: WebFetchMode = DEFAULT_WEB_FETCH_MODE;
+      if (params.mode !== undefined) {
+        if (typeof params.mode !== "string" || !(WEB_FETCH_MODES as readonly string[]).includes(params.mode)) {
+          return webFetchInputError(urls, `mode must be one of ${WEB_FETCH_MODES.join(", ")}`);
+        }
+        mode = params.mode as WebFetchMode;
+      }
+      const isScreenshotMode = mode === "screenshot" || mode === "pageshot";
+      const captureMode: WebFetchScreenshotMode | undefined = mode === "screenshot" || mode === "pageshot" ? mode : undefined;
       const maxTokens = clampInteger(params.max_tokens, DEFAULT_WEB_FETCH_MAX_TOKENS, MIN_WEB_FETCH_MAX_TOKENS, MAX_WEB_FETCH_MAX_TOKENS);
 
       if (urls.length === 0) {
@@ -296,18 +532,46 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         };
       }
 
-      if (params.strip_images === true && params.describe_images === true) {
-        return webFetchInputError(urls, "strip_images and describe_images cannot both be true");
+      if (isScreenshotMode && urls.length > WEB_FETCH_MAX_SCREENSHOT_URLS) {
+        return webFetchInputError(
+          urls,
+          `Screenshot modes accept at most ${WEB_FETCH_MAX_SCREENSHOT_URLS} URLs (got ${urls.length})`,
+        );
       }
-      if (params.retain_links !== undefined && !WEB_FETCH_RETAIN_LINKS.includes(params.retain_links)) {
-        return webFetchInputError(urls, "retain_links must be \"all\", \"text\", or \"none\"");
+
+      // Content-only options are silently ignored in screenshot and pageshot
+      // mode so providers that populate every schema property stay usable.
+      let targetSelector: SelectorNormalization = {};
+      let removeSelector: SelectorNormalization = {};
+      let waitForSelector: SelectorNormalization = {};
+      let question: string | undefined;
+      const passages = clampInteger(params.passages, DEFAULT_WEB_FETCH_PASSAGES, MIN_WEB_FETCH_PASSAGES, MAX_WEB_FETCH_PASSAGES);
+      const passageSize = clampInteger(params.passage_size, DEFAULT_WEB_FETCH_PASSAGE_SIZE, MIN_WEB_FETCH_PASSAGE_SIZE, MAX_WEB_FETCH_PASSAGE_SIZE);
+
+      if (!isScreenshotMode) {
+        if (params.strip_images === true && params.describe_images === true) {
+          return webFetchInputError(urls, "strip_images and describe_images cannot both be true");
+        }
+        if (params.retain_links !== undefined && !WEB_FETCH_RETAIN_LINKS.includes(params.retain_links)) {
+          return webFetchInputError(urls, "retain_links must be \"all\", \"text\", or \"none\"");
+        }
+        targetSelector = normalizeSelector(params.target_selector, "target_selector");
+        if (targetSelector.error) return webFetchInputError(urls, targetSelector.error);
+        removeSelector = normalizeSelector(params.remove_selector, "remove_selector");
+        if (removeSelector.error) return webFetchInputError(urls, removeSelector.error);
+        waitForSelector = normalizeSelector(params.wait_for_selector, "wait_for_selector");
+        if (waitForSelector.error) return webFetchInputError(urls, waitForSelector.error);
+
+        if (typeof params.question === "string") {
+          const trimmedQuestion = params.question.trim();
+          if (trimmedQuestion) {
+            if (trimmedQuestion.length > WEB_FETCH_QUESTION_MAX_LENGTH) {
+              return webFetchInputError(urls, `question must be at most ${WEB_FETCH_QUESTION_MAX_LENGTH} characters`);
+            }
+            question = trimmedQuestion;
+          }
+        }
       }
-      const targetSelector = normalizeSelector(params.target_selector, "target_selector");
-      if (targetSelector.error) return webFetchInputError(urls, targetSelector.error);
-      const removeSelector = normalizeSelector(params.remove_selector, "remove_selector");
-      if (removeSelector.error) return webFetchInputError(urls, removeSelector.error);
-      const waitForSelector = normalizeSelector(params.wait_for_selector, "wait_for_selector");
-      if (waitForSelector.error) return webFetchInputError(urls, waitForSelector.error);
 
       const apiKey = getServiceKey("jina", "JINA_API_KEY");
       if (!apiKey) {
@@ -330,8 +594,8 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         };
       }
 
-      const options: FetchJinaOptions = {
-        mode,
+      const contentOptions: WebFetchContentOptions = {
+        mode: isScreenshotMode ? "readable" : mode as WebFetchContentMode,
         maxTokens,
         noCache: params.no_cache,
         includeLinks: params.include_links,
@@ -341,26 +605,44 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         ...(waitForSelector.value ? { waitForSelector: waitForSelector.value } : {}),
         ...(params.retain_links !== undefined ? { retainLinks: params.retain_links as WebFetchRetainLinks } : {}),
         ...(params.strip_images === true ? { stripImages: true } : {}),
+        ...(question ? { question, passages, passageSize } : {}),
       };
 
       onUpdate?.({
         content: [{ type: "text" as const, text: "Fetching..." }],
-        details: { urls, succeeded: 0, failed: 0, results: [], failedUrls: [], phase: "fetching" } as WebFetchDetails,
+        details: {
+          urls,
+          succeeded: 0,
+          failed: 0,
+          results: [],
+          failedUrls: [],
+          phase: "fetching",
+          ...(captureMode ? { captureMode } : {}),
+        } as WebFetchDetails,
       });
 
       try {
-        const outcomes = await Promise.all(urls.map((url) => webFetchWithRetry(url, apiKey, options, signal)));
+        const vision = supportsVision(ctx);
+        const outcomes = await Promise.all(urls.map((url) =>
+          captureMode
+            ? fetchScreenshotOutcome(url, captureMode, apiKey, params.no_cache === true, vision, signal, download)
+            : webFetchWithQuestion(url, apiKey, contentOptions, signal),
+        ));
 
         const parts: string[] = [];
         const pages: WebFetchDisplayPage[] = [];
         const results: WebFetchPageMeta[] = [];
         const failedUrls: WebFetchFailedUrl[] = [];
+        const imageItems: Array<{ type: "image"; data: string; mimeType: string }> = [];
+        let imagesAttached = 0;
         let warningCount = 0;
 
         for (const outcome of outcomes) {
           if (outcome.result) {
             const page = outcome.result;
-            const serialized = serializePage(outcome.url, page, params);
+            const serialized = outcome.capture
+              ? serializeScreenshotPage(outcome.url, page, outcome.capture, outcome.note)
+              : serializePage(outcome.url, page, params, outcome.question, outcome.note);
             parts.push(serialized.text);
             const lines = page.content.split("\n").length;
             const tokens = page.tokenUsage?.totalTokens;
@@ -393,11 +675,32 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
               displayPage.warning = warning;
               warningCount += 1;
             }
+            if (outcome.question) {
+              displayPage.snippetSource = outcome.question.snippetSource;
+              if (outcome.question.rerankScore !== undefined) displayPage.rerankScore = outcome.question.rerankScore;
+              if (outcome.question.passages !== undefined) displayPage.passages = outcome.question.passages;
+              if (outcome.question.note) displayPage.note = outcome.question.note;
+            }
+            if (outcome.capture) {
+              displayPage.screenshotMode = outcome.capture.mode;
+              if (outcome.capture.width !== undefined) displayPage.imageWidth = outcome.capture.width;
+              if (outcome.capture.height !== undefined) displayPage.imageHeight = outcome.capture.height;
+              if (outcome.capture.mimeType) displayPage.imageMimeType = outcome.capture.mimeType;
+              displayPage.imageAttached = outcome.capture.attached;
+              displayPage.imageSource = outcome.capture.source;
+              if (outcome.note) displayPage.note = outcome.note;
+              if (outcome.image) {
+                imageItems.push(outcome.image.content);
+                imagesAttached += 1;
+              }
+            } else if (outcome.note && !outcome.question?.note) {
+              displayPage.note = outcome.note;
+            }
             pages.push(displayPage);
           } else {
             parts.push(`## ${shortenUrl(outcome.url)}\n\n[Failed: ${outcome.error}]`);
             failedUrls.push({ url: outcome.url, error: outcome.error!, retried: outcome.retried });
-            pages.push({
+            const failedPage: WebFetchDisplayPage = {
               url: outcome.url,
               title: shortenUrl(outcome.url),
               lines: 0,
@@ -405,7 +708,9 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
               error: outcome.error!,
               start: 0,
               end: 0,
-            });
+            };
+            if (captureMode) failedPage.screenshotMode = captureMode;
+            pages.push(failedPage);
           }
         }
 
@@ -434,18 +739,32 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
           offset += part.length;
         }
 
+        const contentBlocks: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
+          { type: "text" as const, text: content },
+          ...imageItems,
+        ];
+
+        const details: WebFetchDetails = {
+          urls,
+          succeeded: results.length,
+          failed: failedUrls.length,
+          results,
+          failedUrls,
+          pages,
+          ...(warningCount > 0 ? { warningCount } : {}),
+          ...(captureMode ? { captureMode, imagesAttached } : {}),
+          phase: "done",
+        };
+        const questionPage = pages.find((page) => page.snippetSource !== undefined);
+        if (questionPage) {
+          details.snippetSource = questionPage.snippetSource!;
+          if (questionPage.rerankScore !== undefined) details.rerankScore = questionPage.rerankScore;
+          if (questionPage.passages !== undefined) details.passages = questionPage.passages;
+        }
+
         return {
-          content: [{ type: "text" as const, text: content }],
-          details: {
-            urls,
-            succeeded: results.length,
-            failed: failedUrls.length,
-            results,
-            failedUrls,
-            pages,
-            ...(warningCount > 0 ? { warningCount } : {}),
-            phase: "done",
-          } as WebFetchDetails,
+          content: contentBlocks,
+          details,
         };
       } catch (error) {
         if (isAbortError(error)) {
@@ -485,7 +804,13 @@ export function registerWebFetchTool(pi: ExtensionAPI): void {
 }
 
 
-function serializePage(url: string, page: JinaPageContent, params: any): { text: string; bodyStart: number } {
+function serializePage(
+  url: string,
+  page: JinaPageContent,
+  params: any,
+  question?: WebFetchQuestionMeta,
+  note?: string,
+): { text: string; bodyStart: number } {
   const lines: string[] = [];
   const heading = page.title || shortenUrl(url);
   lines.push(`## ${heading}`);
@@ -502,6 +827,17 @@ function serializePage(url: string, page: JinaPageContent, params: any): { text:
   if (usage) lines.push(`Usage: ${usage}`);
   const warning = page.warning ? formatPageWarning(page.warning) : undefined;
   if (warning) lines.push(`Warning: ${warning}`);
+  if (question) {
+    const questionText = normalizeProviderMetadata(question.question, WEB_FETCH_QUESTION_MAX_LENGTH);
+    if (questionText) lines.push(`Question: ${questionText}`);
+    if (question.snippetSource === "full_content") lines.push("Snippet source: full_content");
+    if (question.snippetSource === "content" && question.passages !== undefined && question.passages > 1) {
+      lines.push(`Passages: ${question.passages}`);
+    }
+  }
+  const effectiveNote = note ?? question?.note;
+  const noteText = effectiveNote ? normalizeProviderMetadata(effectiveNote, 300) : undefined;
+  if (noteText) lines.push(`Note: ${noteText}`);
   lines.push("");
   // The body (page content plus optional links/images sections) begins right
   // after the metadata header and its trailing blank line.
@@ -532,5 +868,39 @@ function serializePage(url: string, page: JinaPageContent, params: any): { text:
     }
   }
 
+  return { text: lines.join("\n"), bodyStart };
+}
+
+
+function serializeScreenshotPage(
+  url: string,
+  page: JinaPageContent,
+  capture: WebFetchCaptureMeta,
+  note?: string,
+): { text: string; bodyStart: number } {
+  const lines: string[] = [];
+  const heading = page.title || shortenUrl(url);
+  lines.push(`## ${heading}`);
+  lines.push(`URL: ${url}`);
+  if (page.finalUrl && page.finalUrl !== url) lines.push(`Final URL: ${page.finalUrl}`);
+  const publishedTime = normalizeProviderMetadata(page.publishedTime, MAX_PROVIDER_DATE_CODE_POINTS);
+  if (publishedTime) lines.push(`Published: ${publishedTime}`);
+  const usage = formatTokenUsage(page.tokenUsage);
+  if (usage) lines.push(`Usage: ${usage}`);
+  const warning = page.warning ? formatPageWarning(page.warning) : undefined;
+  if (warning) lines.push(`Warning: ${warning}`);
+  const label = capture.mode === "pageshot" ? "Full-page screenshot" : "Screenshot";
+  if (capture.width !== undefined && capture.height !== undefined) {
+    lines.push(`${label}: ${capture.width}×${capture.height} (${capture.mimeType ?? "image"})`);
+  } else if (capture.source === "content") {
+    lines.push(`${label}: unavailable; returned page content instead.`);
+  } else {
+    lines.push(`${label}: not attached.`);
+  }
+  const noteText = note ? normalizeProviderMetadata(note, 300) : undefined;
+  if (noteText) lines.push(`Note: ${noteText}`);
+  lines.push("");
+  const bodyStart = lines.join("\n").length + 1;
+  if (capture.source === "content" && page.content) lines.push(page.content);
   return { text: lines.join("\n"), bodyStart };
 }

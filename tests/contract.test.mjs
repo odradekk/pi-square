@@ -61,9 +61,9 @@ try {
 
   assert.deepEqual([...tools.keys()].sort(), [
     "ask", "library_docs", "library_search", "ssh", "todo",
-    "web_fetch", "web_search",
+    "web_fetch", "web_image_search", "web_search",
   ]);
-  for (const name of ["web_search", "web_fetch", "library_search", "library_docs"]) {
+  for (const name of ["web_search", "web_image_search", "web_fetch", "library_search", "library_docs"]) {
     const tool = tools.get(name);
     assert.equal(tool?.parameters?.type, "object", `${name} parameters must be an object schema`);
     assert.equal(tool?.parameters?.additionalProperties, false, `${name} parameters must reject unknown fields`);
@@ -71,7 +71,16 @@ try {
     assert.equal(tool?.parameters?.oneOf, undefined, `${name} parameters must not use top-level oneOf`);
   }
   assert.deepEqual(tools.get("web_search")?.parameters?.properties?.kind?.enum, ["web", "news"]);
+  assert.deepEqual(tools.get("web_search")?.parameters?.properties?.recency?.enum, ["day", "week", "month", "year"]);
+  assert.deepEqual(tools.get("web_image_search")?.parameters?.required, ["query"]);
+  assert.deepEqual(tools.get("web_image_search")?.parameters?.properties?.recency?.enum, ["day", "week", "month", "year"]);
+  assert.equal(tools.get("web_image_search")?.parameters?.properties?.focus?.maxItems, 2);
+  assert.equal(tools.get("web_image_search")?.parameters?.anyOf, undefined);
+  assert.deepEqual(tools.get("web_fetch")?.parameters?.properties?.mode?.enum, ["readable", "full", "screenshot", "pageshot"]);
   assert.deepEqual(tools.get("web_fetch")?.parameters?.properties?.retain_links?.enum, ["all", "text", "none"]);
+  assert.equal(tools.get("web_fetch")?.parameters?.properties?.question?.maxLength, 500);
+  assert.equal(tools.get("web_fetch")?.parameters?.properties?.passages?.minimum, 1);
+  assert.equal(tools.get("web_fetch")?.parameters?.properties?.passage_size?.maximum, 500);
   const sshTool = tools.get("ssh");
   assert.equal(sshTool.parameters.type, "object");
   assert.equal(sshTool.parameters.anyOf, undefined);
@@ -125,7 +134,7 @@ try {
   for (const name of [
     "ssh", "bash",
     "read", "ls", "edit", "write",
-    "web_search", "web_fetch", "library_search", "library_docs",
+    "web_search", "web_image_search", "web_fetch", "library_search", "library_docs",
     "ask", "todo",
   ]) {
     const tool = tools.get(name);

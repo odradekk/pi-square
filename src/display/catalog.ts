@@ -84,6 +84,12 @@ export const DISPLAY_CATALOG: readonly DisplayToolCatalogEntry[] = Object.freeze
     description: "Search the web using Jina",
   },
   {
+    name: "web_image_search",
+    title: "Image search",
+    family: "remote",
+    description: "Search the web for images using Jina",
+  },
+  {
     name: "web_fetch",
     title: "Web fetch",
     family: "remote",

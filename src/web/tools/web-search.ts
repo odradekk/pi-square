@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { getServiceKey } from "../shared/auth";
 import { errorMessage, isAbortError } from "../shared/errors";
-import { searchJina, type JinaSearchEntry } from "../clients/jina";
+import { searchJina, searchJinaWithRecency, type JinaSearchEntry } from "../clients/jina";
 import {
   MAX_PROVIDER_DATE_CODE_POINTS,
   MAX_PROVIDER_SOURCE_CODE_POINTS,
@@ -16,13 +16,31 @@ import {
   MIN_WEB_SEARCH_LIMIT,
   RRF_K,
   WEB_SEARCH_KINDS,
+  WEB_SEARCH_RECENCIES,
   type WebSearchDetails,
   type WebSearchFailedQuery,
   type WebSearchKind,
+  type WebSearchRecency,
   type WebSearchResult,
   type WebSearchResultDetail,
   type WebSearchResultMatch,
 } from "../types";
+
+interface QuerySuccess {
+  ok: true;
+  qi: number;
+  query: string;
+  entries: JinaSearchEntry[];
+  endpoint: "svip.jina.ai" | "s.jina.ai";
+  recencyFallback: boolean;
+}
+
+interface QueryFailure {
+  ok: false;
+  qi: number;
+  query: string;
+  error: string;
+}
 
 interface MergedEntry {
   title: string;
@@ -78,7 +96,7 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
     name: "web_search",
     label: "Web search",
     description:
-      "Search the web using one to three queries via Jina. Returns ranked result summaries with titles, URLs, descriptions, and dates or sources when the provider reports them, merged across queries using Reciprocal Rank Fusion. Partial query failure is reported per query. Set kind to \"news\" for news results; the provider bills news results at a higher rate (5×).",
+      "Search the web using one to three queries via Jina. Returns ranked result summaries with titles, URLs, descriptions, and dates or sources when the provider reports them, merged across queries using Reciprocal Rank Fusion. Partial query failure is reported per query. Set kind to \"news\" for news results; the provider bills news results at a higher rate (5×). Set recency to restrict web results by age; recency is not supported with kind \"news\".",
     promptSnippet: "Use web_search to find information on the web. Accepts one to three queries and returns ranked summaries.",
     parameters: Type.Object({
       queries: Type.Array(Type.String(), {
@@ -105,6 +123,11 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
       kind: Type.Optional(
         StringEnum(WEB_SEARCH_KINDS, {
           description: `"web" returns general web results (default); "news" requests news results and is billed by the provider at a higher rate (5×)`,
+        }),
+      ),
+      recency: Type.Optional(
+        StringEnum(WEB_SEARCH_RECENCIES, {
+          description: `"day", "week", "month", or "year" restricts web results by age; not supported with kind "news"; a fallback endpoint ignores the filter`,
         }),
       ),
     }, { additionalProperties: false }),
@@ -152,6 +175,18 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
       }
       const kind: WebSearchKind = params.kind === "news" ? "news" : "web";
 
+      const recencyInput = params.recency;
+      let recency: WebSearchRecency | undefined;
+      if (recencyInput !== undefined) {
+        if (typeof recencyInput !== "string" || !(WEB_SEARCH_RECENCIES as readonly string[]).includes(recencyInput)) {
+          return webSearchInputError(queries, count, `recency must be one of ${WEB_SEARCH_RECENCIES.join(", ")}`);
+        }
+        recency = recencyInput as WebSearchRecency;
+      }
+      if (recency && kind === "news") {
+        return webSearchInputError(queries, count, "recency is not supported with kind \"news\"");
+      }
+
       const apiKey = getServiceKey("jina", "JINA_API_KEY");
       if (!apiKey) {
         return {
@@ -180,6 +215,27 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
         const queryOutcomes = await Promise.all(
           queries.map(async (query, qi) => {
             try {
+              if (recency) {
+                const outcome = await searchJinaWithRecency({
+                  query,
+                  apiKey,
+                  count,
+                  sites,
+                  language,
+                  country,
+                  noCache: params.no_cache,
+                  recency,
+                  signal,
+                });
+                return {
+                  ok: true as const,
+                  qi,
+                  query,
+                  entries: outcome.entries,
+                  endpoint: outcome.endpoint,
+                  recencyFallback: outcome.recencyFallback,
+                };
+              }
               const entries = await searchJina({
                 query,
                 apiKey,
@@ -191,7 +247,7 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
                 kind,
                 signal,
               });
-              return { ok: true as const, qi, query, entries };
+              return { ok: true as const, qi, query, entries, endpoint: "s.jina.ai" as const, recencyFallback: false };
             } catch (error) {
               if (isAbortError(error)) throw error;
               return { ok: false as const, qi, query, error: errorMessage(error) };
@@ -200,12 +256,10 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
         );
 
         const failedQueries: WebSearchFailedQuery[] = queryOutcomes
-          .filter((o): o is { ok: false; qi: number; query: string; error: string } => !o.ok)
+          .filter((o): o is QueryFailure => !o.ok)
           .map((o) => ({ query: o.query, error: o.error }));
 
-        const successes = queryOutcomes.filter(
-          (o): o is { ok: true; qi: number; query: string; entries: JinaSearchEntry[] } => o.ok,
-        );
+        const successes = queryOutcomes.filter((o): o is QuerySuccess => o.ok);
 
         if (successes.length === 0) {
           const error = failedQueries.map((f) => `${f.query}: ${f.error}`).join("; ");
@@ -311,17 +365,38 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
           lines.push("");
         }
 
+        let text = lines.join("\n").trimEnd();
+        let recencyFallback = false;
+        let endpoint: "svip.jina.ai" | "s.jina.ai" | undefined;
+        if (recency) {
+          recencyFallback = successes.some((success) => success.recencyFallback === true);
+          endpoint = successes.every((success) => success.endpoint === "svip.jina.ai")
+            ? "svip.jina.ai"
+            : "s.jina.ai";
+          if (recencyFallback) {
+            text = `${text}\n\nNote: Results from the fallback endpoint s.jina.ai did not apply the recency filter.`;
+          }
+        }
+
+        const details: WebSearchDetails = {
+          queries,
+          failedQueries,
+          count,
+          phase: "done",
+          totalBeforeDedup,
+          totalAfterDedup: sorted.length,
+          results: resultDetails,
+        };
+        if (recency) details.recency = recency;
+        if (endpoint) details.endpoint = endpoint;
+        if (recencyFallback) {
+          details.recencyFallback = true;
+          details.note = "Results from the fallback endpoint s.jina.ai did not apply the recency filter.";
+        }
+
         return {
-          content: [{ type: "text" as const, text: lines.join("\n").trimEnd() }],
-          details: {
-            queries,
-            failedQueries,
-            count,
-            phase: "done",
-            totalBeforeDedup,
-            totalAfterDedup: sorted.length,
-            results: resultDetails,
-          } as WebSearchDetails,
+          content: [{ type: "text" as const, text }],
+          details,
         };
       } catch (error) {
         if (isAbortError(error)) {
