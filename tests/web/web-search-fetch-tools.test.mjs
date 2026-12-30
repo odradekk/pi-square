@@ -1106,30 +1106,29 @@ test(
 );
 
 test(
-  "web_fetch screenshot downloads the signed URL anonymously when inline data is invalid",
+  "web_fetch screenshot uses the injected image downloader when inline data is invalid",
   withKey(async () => {
-    const mock = installMockFetch((url) => {
-      if (url === "https://r.jina.ai/") {
-        return screenshotOk({
-          title: "Shot",
-          url: "https://example.com/shot",
-          screenshot: { type: "Buffer", data: [1, 2, 3, 4] },
-          screenshotUrl: "https://93.184.216.34/signed.png",
-        });
-      }
-      return new Response(PNG_BYTES, { status: 200, headers: { "Content-Type": "image/png" } });
+    const mock = installMockFetch(() => {
+      return screenshotOk({
+        title: "Shot",
+        url: "https://example.com/shot",
+        screenshot: { type: "Buffer", data: [1, 2, 3, 4] },
+        screenshotUrl: "https://93.184.216.34/signed.png",
+      });
     });
+    const downloads = [];
+    const download = async (url, options = {}) => {
+      downloads.push({ url, signal: options.signal });
+      return { bytes: PNG_BYTES, mimeType: "image/png", finalUrl: url };
+    };
     try {
-      const result = await createWebFetchToolDefinition().execute("t", {
+      const result = await createWebFetchToolDefinition({ download }).execute("t", {
         urls: ["https://example.com/shot"],
         mode: "screenshot",
       });
-      assert.equal(mock.calls.length, 2);
-      const download = mock.calls[1];
-      assert.equal(download.url, "https://93.184.216.34/signed.png");
-      assert.equal(download.method, "GET");
-      assert.deepEqual(download.headers, { Accept: "image/*" });
-      assert.equal(download.headers.Authorization, undefined);
+      assert.equal(mock.calls.length, 1, "only the reader request uses fetch");
+      assert.equal(downloads.length, 1);
+      assert.equal(downloads[0].url, "https://93.184.216.34/signed.png");
       assert.equal(result.details.pages[0].imageSource, "url");
       assert.equal(result.details.pages[0].imageAttached, true);
       assert.equal(result.details.imagesAttached, 1);
@@ -1403,6 +1402,57 @@ test(
       assert.equal(result.details.pages[0].snippetSource, "full_content");
     } finally {
       network.restore();
+    }
+  }),
+);
+
+test(
+  "web_fetch question handles mixed per-URL outcomes with one excerpt and one full-content fallback",
+  withKey(async () => {
+    const twoBody = `${LONG_BODY}\n\nMIXED TWO BODY`;
+    const mock = installMockFetch((url, _init, _index, record) => {
+      const body = JSON.parse(record.body);
+      if (url === "https://svip.jina.ai/") {
+        if (body.url === "https://example.com/one") {
+          return questionOk([
+            { title: "One", snippet: "Answer one", rerank_score: 0.9, snippet_source: "content" },
+          ]);
+        }
+        return jsonResponse(200, {
+          results: [{ title: "Two", snippet: "" }],
+          meta: { unranked_reason: "no_candidates" },
+        });
+      }
+      if (url === "https://r.jina.ai/" && body.url === "https://example.com/two") {
+        return readerOk({ title: "Two Full", url: "https://example.com/two", content: twoBody });
+      }
+      throw new Error(`unexpected request ${url} ${record.body}`);
+    });
+    try {
+      const result = await createWebFetchToolDefinition().execute("t", {
+        urls: ["https://example.com/one", "https://example.com/two"],
+        question: "Compare both?",
+      });
+      assert.equal(result.details.succeeded, 2);
+      assert.equal(result.details.failed, 0);
+      assert.equal(result.details.pages.length, 2);
+      const first = result.details.pages[0];
+      const second = result.details.pages[1];
+      assert.equal(first.snippetSource, "content");
+      assert.equal(first.rerankScore, 0.9);
+      assert.equal(second.snippetSource, "full_content");
+      assert.match(second.note, /returned the full page content instead/);
+      assert.equal(result.details.snippetSource, "content");
+      const text = result.content[0].text;
+      assert.match(text, /Answer one/);
+      assert.match(text, /MIXED TWO BODY/);
+      assert.match(text, /Snippet source: full_content/);
+      assert.equal(mock.calls.length, 3);
+      const readerCalls = mock.calls.filter((call) => call.url === "https://r.jina.ai/");
+      assert.equal(readerCalls.length, 1);
+      assert.deepEqual(JSON.parse(readerCalls[0].body), { url: "https://example.com/two" });
+    } finally {
+      mock.restore();
     }
   }),
 );

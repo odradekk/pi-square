@@ -10,7 +10,7 @@ import {
   supportsVision,
   type PreparedImageContent,
 } from "../shared/image-download";
-import { normalizeProviderMetadata } from "../shared/render";
+import { MAX_PROVIDER_WARNING_CODE_POINTS, normalizeProviderMetadata } from "../shared/render";
 import {
   isValidHttpUrl,
   searchJinaImages,
@@ -84,7 +84,15 @@ interface AttachedSheet {
   prepared: PreparedImageContent;
 }
 
-export function createWebImageSearchToolDefinition(): ToolDefinition<any, any> {
+export type WebImageSearchDownloader = typeof downloadImage;
+
+export interface WebImageSearchDeps {
+  /** Replaces the pinned image download path in tests. */
+  download?: WebImageSearchDownloader;
+}
+
+export function createWebImageSearchToolDefinition(deps: WebImageSearchDeps = {}): ToolDefinition<any, any> {
+  const download = deps.download ?? downloadImage;
   return {
     name: "web_image_search",
     label: "Image search",
@@ -251,6 +259,39 @@ export function createWebImageSearchToolDefinition(): ToolDefinition<any, any> {
           }
         }
 
+        for (const exception of outcome.sheetExceptions) {
+          if (exception.result === undefined) continue;
+          const reason = exception.reason
+            ?? (exception.drawn === false
+              ? "sheet tile was not drawn"
+              : exception.drawn === true
+                ? "sheet tile was drawn with an exception"
+                : "sheet exception");
+          const prior = tileProblems.get(exception.result);
+          const combined = prior && prior !== reason ? `${prior}; ${reason}` : reason;
+          tileProblems.set(
+            exception.result,
+            normalizeProviderMetadata(combined, MAX_PROVIDER_WARNING_CODE_POINTS) ?? reason,
+          );
+        }
+
+        if (wantSheets && !outcome.sheetsUnavailable) {
+          const total = results.length;
+          if (outcome.sheets.length === 0) {
+            notes.push(
+              total > 0
+                ? `No sheet image was returned; ${total} result${total === 1 ? "" : "s"} ${total === 1 ? "is" : "are"} available as URLs only.`
+                : "No sheet image was returned.",
+            );
+          } else if (attachedSheets.length === 0) {
+            notes.push(
+              total > 0
+                ? `No sheet image could be attached; ${total} result${total === 1 ? "" : "s"} ${total === 1 ? "is" : "are"} available as URLs only.`
+                : "No sheet image could be attached.",
+            );
+          }
+        }
+
         if (!returnUrls && vision && focusIndices.length > 0) {
           for (const focusIndex of focusIndices) {
             const result = results[focusIndex - 1];
@@ -259,7 +300,7 @@ export function createWebImageSearchToolDefinition(): ToolDefinition<any, any> {
               continue;
             }
             try {
-              const downloaded = await downloadImage(result.imageUrl, { signal });
+              const downloaded = await download(result.imageUrl, { signal });
               const prepared = await prepareImageContent(downloaded.bytes, downloaded.mimeType, FOCUS_LIMITS);
               if (!prepared) {
                 omitted += 1;
@@ -273,7 +314,7 @@ export function createWebImageSearchToolDefinition(): ToolDefinition<any, any> {
           }
         }
 
-        if (!vision && !returnUrls) notes.push(NON_VISION_NOTE);
+        if (!vision) notes.push(NON_VISION_NOTE);
         if (omitted > 0) {
           notes.push(`${omitted} image${omitted === 1 ? "" : "s"} could not be attached and ${omitted === 1 ? "was" : "were"} omitted.`);
         }

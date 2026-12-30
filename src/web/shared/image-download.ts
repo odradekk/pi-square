@@ -1,4 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import * as http from "node:http";
+import * as https from "node:https";
 import net from "node:net";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 
@@ -9,8 +11,10 @@ import { resizeImage } from "@earendil-works/pi-coding-agent";
  * URLs. URL downloads are anonymous (never an `Authorization` header), reject
  * private and reserved destinations before every hop, cap redirects at three,
  * enforce a MIME whitelist with magic-byte agreement, and read at most 10 MB
- * in memory. Nothing is written to disk and no base64 payload is ever logged
- * or rendered.
+ * in memory. Each verified hop pins the single checked IP through a custom
+ * lookup callback on `node:http`/`node:https`, so no second DNS resolution can
+ * redirect the connection to a different address. Nothing is written to disk
+ * and no base64 payload is ever logged or rendered.
  */
 
 export const IMAGE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024;
@@ -50,10 +54,49 @@ export type ImageLookup = (
   options: { all: true },
 ) => Promise<readonly LookupAddress[]>;
 
+export interface PinnedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export interface SafeImageTarget {
+  url: URL;
+  pinned: PinnedAddress;
+}
+
+/** Injectable transport used to assert the pinned-IP path in tests. */
+export type PinnedRequest = (
+  url: URL,
+  pinned: PinnedAddress,
+  signal: AbortSignal,
+) => Promise<PinnedHttpResponse>;
+
+export interface PinnedHttpResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  body: AsyncIterable<Uint8Array | string>;
+  destroy(): void;
+}
+
+export interface PinnedRequestOptions {
+  protocol: "http:" | "https:";
+  /** Original URL hostname without IPv6 brackets; preserved for host verification. */
+  hostname: string;
+  /** Original URL authority (`url.host`) sent as the HTTP Host header. */
+  hostHeader: string;
+  port: number;
+  path: string;
+  headers: Record<string, string>;
+  /** Original hostname for TLS SNI and certificate verification (DNS names only). */
+  servername?: string;
+  lookup: net.LookupFunction;
+}
+
 export interface DownloadImageOptions {
   signal?: AbortSignal;
   lookup?: ImageLookup;
-  fetchImpl?: typeof fetch;
+  /** Replaces the default pinned node:http(s) request path in tests. */
+  request?: PinnedRequest;
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
@@ -184,14 +227,23 @@ function isForbiddenIPv6(groups: number[]): boolean {
   if (groups.every((group) => group === 0)) return true; // ::
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true; // ::1
   const firstFiveZero = groups.slice(0, 5).every((group) => group === 0);
-  if (firstFiveZero && groups[5] === 0xffff) return isForbiddenIPv4(embeddedIPv4(groups)); // IPv4-mapped
-  if (firstFiveZero && groups[5] === 0) return isForbiddenIPv4(embeddedIPv4(groups)); // IPv4-compatible
-  if (groups[0] === 0x0064 && groups[1] === 0xff9b) return isForbiddenIPv4(embeddedIPv4(groups)); // NAT64
+  if (firstFiveZero && groups[5] === 0xffff) return isForbiddenIPv4(embeddedIPv4(groups)); // ::ffff:0:0/96 IPv4-mapped
+  const firstFourZero = groups.slice(0, 4).every((group) => group === 0);
+  if (firstFourZero && groups[4] === 0xffff && groups[5] === 0) return true; // ::ffff:0:0:0/96 SIIT IPv4-translated
+  if (firstFiveZero && groups[5] === 0) return isForbiddenIPv4(embeddedIPv4(groups)); // IPv4-compatible (deprecated)
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b) {
+    if (groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) return true; // 64:ff9b::/96 NAT64
+    if (groups[2] === 0x0001) return true; // 64:ff9b:1::/48 local-use NAT64
+  }
   const first = groups[0];
   if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((first & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
   if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (first === 0x2001 && groups[1] === 0) return true; // 2001::/32 Teredo
   if (first === 0x2001 && groups[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+  if (first === 0x2002) return true; // 2002::/16 6to4
+  if (first === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return true; // 100::/64 discard-only
   return false;
 }
 
@@ -297,10 +349,14 @@ export function decodeBase64Image(
 
 /**
  * Validates one image URL: HTTP(S) only, and every resolved address must be
- * public. IP literals are checked directly; hostnames go through DNS with an
- * injectable lookup so tests never touch the network.
+ * public. IP literals are checked directly; hostnames go through exactly one
+ * DNS lookup with an injectable lookup so tests never touch the network. The
+ * first validated address is returned as the single pinned destination.
  */
-export async function assertSafeImageUrl(rawUrl: string, lookup: ImageLookup = defaultLookup): Promise<URL> {
+export async function resolveSafeImageTarget(
+  rawUrl: string,
+  lookup: ImageLookup = defaultLookup,
+): Promise<SafeImageTarget> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -316,7 +372,11 @@ export async function assertSafeImageUrl(rawUrl: string, lookup: ImageLookup = d
     if (isForbiddenAddress(hostname)) {
       throw new ImageDownloadError("forbidden-address", "Image URL host is a private or reserved address");
     }
-    return url;
+    const family = net.isIP(hostname);
+    if (family !== 4 && family !== 6) {
+      throw new ImageDownloadError("unsafe-url", "Image URL host is not a valid IP address");
+    }
+    return { url, pinned: { address: hostname, family } };
   }
   let addresses: readonly LookupAddress[];
   try {
@@ -327,12 +387,124 @@ export async function assertSafeImageUrl(rawUrl: string, lookup: ImageLookup = d
   if (!addresses || addresses.length === 0) {
     throw new ImageDownloadError("dns-error", `Could not resolve image host ${hostname}`);
   }
+  let pinned: PinnedAddress | undefined;
   for (const entry of addresses) {
     if (isForbiddenAddress(entry.address)) {
       throw new ImageDownloadError("forbidden-address", "Image URL host resolves to a private or reserved address");
     }
+    const family = net.isIP(entry.address);
+    if (family !== 4 && family !== 6) {
+      throw new ImageDownloadError("dns-error", "Image URL host resolved to an invalid address");
+    }
+    if (!pinned) pinned = { address: entry.address, family };
   }
-  return url;
+  if (!pinned) {
+    throw new ImageDownloadError("dns-error", `Could not resolve image host ${hostname}`);
+  }
+  return { url, pinned };
+}
+
+/**
+ * Validates one image URL and returns its parsed URL. Kept for callers that
+ * only need the URL validation result before a pinned request is made.
+ */
+export async function assertSafeImageUrl(rawUrl: string, lookup: ImageLookup = defaultLookup): Promise<URL> {
+  return (await resolveSafeImageTarget(rawUrl, lookup)).url;
+}
+
+/**
+ * Returns a lookup callback that resolves every request to one already
+ * validated IP, avoiding a second DNS resolution between the SSRF check and
+ * the socket connection.
+ */
+export function createPinnedLookup(pinned: PinnedAddress): net.LookupFunction {
+  const lookup = ((_hostname: string, options: unknown, callback?: unknown) => {
+    const cb = typeof options === "function"
+      ? options as (...args: unknown[]) => void
+      : typeof callback === "function"
+        ? callback as (...args: unknown[]) => void
+        : undefined;
+    if (!cb) return;
+    const opts = options && typeof options === "object" ? options as { all?: boolean } : {};
+    if (opts.all === true) cb(null, [{ address: pinned.address, family: pinned.family }]);
+    else cb(null, pinned.address, pinned.family);
+  }) as unknown as net.LookupFunction;
+  return lookup;
+}
+
+/**
+ * Builds the node:http(s) request options that keep the original hostname for
+ * the Host header and TLS servername while the custom lookup pins the IP.
+ */
+export function buildPinnedRequestOptions(url: URL, pinned: PinnedAddress): PinnedRequestOptions {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ImageDownloadError("unsafe-url", `Unsupported image URL scheme: ${url.protocol.replace(":", "")}`);
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const isIpLiteral = net.isIP(hostname) !== 0;
+  const protocol = url.protocol;
+  const port = url.port ? Number(url.port) : protocol === "https:" ? 443 : 80;
+  return {
+    protocol,
+    hostname,
+    hostHeader: url.host,
+    port,
+    path: `${url.pathname}${url.search}`,
+    headers: { Accept: "image/*", Host: url.host },
+    ...(protocol === "https:" && !isIpLiteral ? { servername: hostname } : {}),
+    lookup: createPinnedLookup(pinned),
+  };
+}
+
+function defaultPinnedRequest(url: URL, pinned: PinnedAddress, signal: AbortSignal): Promise<PinnedHttpResponse> {
+  const options = buildPinnedRequestOptions(url, pinned);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let request: http.ClientRequest | undefined;
+    const onResponse = (response: http.IncomingMessage) => {
+      settled = true;
+      response.on("error", () => {});
+      const responseHeaders = response.headers;
+      resolve({
+        status: response.statusCode ?? 0,
+        headers: {
+          get(name: string): string | null {
+            const value = responseHeaders[name.toLowerCase()];
+            if (Array.isArray(value)) return value.join(", ");
+            return typeof value === "string" ? value : null;
+          },
+        },
+        body: response,
+        destroy() {
+          response.destroy();
+          request?.destroy();
+        },
+      });
+    };
+    const base: http.RequestOptions = {
+      method: "GET",
+      hostname: options.hostname,
+      port: options.port,
+      path: options.path,
+      headers: options.headers,
+      lookup: options.lookup,
+      signal,
+    };
+    if (options.protocol === "https:") {
+      request = https.request(
+        { ...base, ...(options.servername ? { servername: options.servername } : {}) },
+        onResponse,
+      );
+    } else {
+      request = http.request(base, onResponse);
+    }
+    request.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    request.end();
+  });
 }
 
 let activeDownloads = 0;
@@ -372,40 +544,36 @@ function releaseDownloadSlot(): void {
   else activeDownloads -= 1;
 }
 
-async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array> {
-  const body = response.body;
-  if (!body) {
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    if (buffer.byteLength > maxBytes) {
-      throw new ImageDownloadError("too-large", `Image exceeds the ${maxBytes}-byte limit`);
-    }
-    return buffer;
+function declaredContentLength(response: PinnedHttpResponse): number | undefined {
+  const raw = response.headers.get("content-length");
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
+async function readBoundedBody(response: PinnedHttpResponse, maxBytes: number): Promise<Uint8Array> {
+  const declared = declaredContentLength(response);
+  if (declared !== undefined && declared > maxBytes) {
+    response.destroy();
+    throw new ImageDownloadError("too-large", `Image exceeds the ${maxBytes}-byte limit`);
   }
-  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    for await (const value of response.body) {
       if (!value) continue;
-      total += value.byteLength;
+      const chunk = typeof value === "string" ? Buffer.from(value) : value;
+      total += chunk.byteLength;
       if (total > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // The stream is already closing; the size error is what matters.
-        }
+        response.destroy();
         throw new ImageDownloadError("too-large", `Image exceeds the ${maxBytes}-byte limit`);
       }
-      chunks.push(value);
+      chunks.push(chunk);
     }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // Releasing a locked or closed reader must not replace the read result.
-    }
+  } catch (error) {
+    response.destroy();
+    throw error;
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -451,7 +619,7 @@ async function downloadWithRedirects(
   const lookup = options.lookup ?? defaultLookup;
   const maxBytes = options.maxBytes ?? IMAGE_DOWNLOAD_MAX_BYTES;
   const maxRedirects = options.maxRedirects ?? IMAGE_DOWNLOAD_MAX_REDIRECTS;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const requestImpl = options.request ?? defaultPinnedRequest;
   let current: URL;
   try {
     current = new URL(rawUrl);
@@ -460,17 +628,20 @@ async function downloadWithRedirects(
   }
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    await assertSafeImageUrl(current.toString(), lookup);
-    const response = await fetchImpl(current.toString(), {
-      method: "GET",
-      redirect: "manual",
-      headers: { Accept: "image/*" },
-      signal,
-    });
+    const target = await resolveSafeImageTarget(current.toString(), lookup);
+    current = target.url;
+    let response: PinnedHttpResponse;
+    try {
+      response = await requestImpl(current, target.pinned, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ImageDownloadError("network-error", `Image download failed: ${message}`);
+    }
 
     if (REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.get("location");
-      await Promise.resolve(response.body?.cancel()).catch(() => {});
+      response.destroy();
       if (hop >= maxRedirects) {
         throw new ImageDownloadError("too-many-redirects", `Image download exceeded ${maxRedirects} redirects`);
       }
@@ -485,15 +656,15 @@ async function downloadWithRedirects(
       continue;
     }
 
-    if (!response.ok) {
-      await Promise.resolve(response.body?.cancel()).catch(() => {});
+    if (response.status < 200 || response.status >= 300) {
+      response.destroy();
       throw new ImageDownloadError("http-error", `Image download failed with HTTP ${response.status}`);
     }
 
     const contentType = response.headers.get("content-type");
     const mimeType = normalizeImageMime(contentType);
     if (!mimeType) {
-      await Promise.resolve(response.body?.cancel()).catch(() => {});
+      response.destroy();
       throw new ImageDownloadError(
         "unsupported-type",
         `Unsupported image content type: ${describeContentType(contentType)}`,

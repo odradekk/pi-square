@@ -35,7 +35,8 @@ Each result is a two-row record in the shared remote layout:
 The first row carries the 1-based number and the normalized title. The second
 row carries the host, dimensions when reported, a scheme-less middle-elided
 image URL, and the provider source or engine when present. A result whose
-sheet tile could not be attached adds `sheet image omitted`.
+sheet tile could not be attached adds `sheet image omitted`; a provider
+`sheet_exceptions` reason for that result is normalized and shown there too.
 
 ## Options and attachment summary
 
@@ -46,15 +47,18 @@ Request options that the header does not show — `limit`, `recency`,
 never renders a bitmap, an inline `data:` URI, or base64 data.
 
 `Notes` carries bounded degraded-path messages: sheets unavailable from the
-fallback endpoint, recency not applied by the fallback endpoint, the non-vision
-note `[Current model does not support images. Pictures are given as URLs.]`,
+fallback endpoint, requested sheets that were not returned or could not be
+attached (with the count available as URLs only), recency not applied by the
+fallback endpoint, the non-vision note `[Current model does not support
+images. Pictures are given as URLs.]` (including with `return_urls: true`),
 and omitted-image counts.
 
 ## Model-facing output
 
 The text block is a numbered list of each result with the title, a metadata
 line (host, `WIDTH×HEIGHT`, source/engine), `image: <url>`, `page: <url>`, and a
-`tile:` line when a sheet tile was omitted. Titles and metadata are normalized
+`tile:` line when a sheet tile was omitted or the provider reported a
+`sheet_exceptions` reason. Titles and metadata are normalized
 to single bounded lines; only validated HTTP(S) URLs appear. Base64 data never
 enters the text block.
 

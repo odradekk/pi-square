@@ -540,7 +540,7 @@ const IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42m
     note: "Sheets are unavailable from the fallback endpoint.",
     results: [
       { index: 1, title: "Red Panda", imageUrl: "https://images.example/panda.jpg", pageUrl: "https://example.com/panda", host: "example.com", width: 1600, height: 900, engine: "google" },
-      { index: 2, title: "Sleepy Panda", imageUrl: "https://images.example/sleep.jpg", pageUrl: "https://example.com/sleep", host: "example.com", width: 800, height: 600, source: "Flickr" },
+      { index: 2, title: "Sleepy Panda", imageUrl: "https://images.example/sleep.jpg", pageUrl: "https://example.com/sleep", host: "example.com", width: 800, height: 600, source: "Flickr", tileProblem: "tile omitted from sheet" },
     ],
   };
   const collapsed = renderResult(decorated, args, details, "[1] Red Panda", { expanded: false });
@@ -564,6 +564,7 @@ const IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42m
   assert.match(expandedText, /example\.com · 1600×900 · image/, "record body shows host, size, and an image label");
   assert.match(expandedText, /images\.example\/panda\.jpg · google/, "record body shows the image URL and engine");
   assert.match(expandedText, /2\s+Sleepy Panda/, "expanded shows the second image record");
+  assert.match(expandedText.replace(/\s+/g, " "), /tile omitted from sheet/, "expanded record surfaces sheet tile problems");
   assert.match(expandedText, /limit 8 · recency week · lang en · country US · focus 1,/, "option row shows image search options");
   assert.match(expandedText, /2 images attached for the model/, "expanded states the attached image count");
   assert.match(expandedText, /Sheets are unavailable from the fallback endpoint\./, "expanded shows the degraded-path note");

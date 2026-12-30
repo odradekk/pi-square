@@ -72,6 +72,17 @@ function imageBytesResponse() {
   return new Response(PNG_BYTES, { status: 200, headers: { "Content-Type": "image/png" } });
 }
 
+function fakeDownload(result = { bytes: PNG_BYTES, mimeType: "image/png" }) {
+  const calls = [];
+  const fn = async (url, options = {}) => {
+    calls.push({ url, signal: options.signal });
+    if (result instanceof Error) throw result;
+    return { ...result, finalUrl: url };
+  };
+  fn.calls = calls;
+  return fn;
+}
+
 const tempAgentDir = mkdtempSync(join(tmpdir(), "pi-square-image-search-test-"));
 writeFileSync(join(tempAgentDir, "settings.json"), "{}");
 writeFileSync(join(tempAgentDir, "auth.json"), "{}");
@@ -206,6 +217,32 @@ test(
 );
 
 test(
+  "non-vision note is still included when return_urls is true",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      svipImageOk([
+        { title: "Doc", imageUrl: "https://images.example/doc.png", url: "https://example.com/doc", width: 320, height: 200 },
+      ]),
+    );
+    try {
+      const result = await createWebImageSearchToolDefinition().execute("t", {
+        query: "docs",
+        return_urls: true,
+      }, undefined, undefined, NON_VISION_CTX);
+      assert.deepEqual(JSON.parse(mock.calls[0].body), { q: "docs", type: "images", num: 8 });
+      assert.equal(result.content.length, 1);
+      assert.equal(result.content[0].type, "text");
+      assert.match(result.content[0].text, /\[Current model does not support images\. Pictures are given as URLs\.\]/);
+      assert.match(result.details.note, /\[Current model does not support images\. Pictures are given as URLs\.\]/);
+      assert.equal(result.details.returnUrls, true);
+      assert.equal(result.details.imagesAttached, 0);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
   "return_urls skips sheets and focus downloads",
   withKey(async () => {
     const mock = installMockFetch(() =>
@@ -286,6 +323,8 @@ test(
       assert.equal(result.details.results[0].tileProblem, "sheet image omitted");
       assert.match(result.content[0].text, /tile: sheet image omitted/);
       assert.match(result.content[0].text, /1 image could not be attached and was omitted\./);
+      assert.match(result.content[0].text, /No sheet image could be attached; 1 result is available as URLs only\./);
+      assert.equal(result.details.note.includes("No sheet image could be attached"), true);
     } finally {
       mock.restore();
     }
@@ -293,28 +332,97 @@ test(
 );
 
 test(
-  "focus images download anonymously, resize, and are labeled before attachment",
+  "sheet_exceptions are normalized, attached to matching results, and tolerated when absent",
   withKey(async () => {
-    const mock = installMockFetch((url) => {
-      if (url === "https://svip.jina.ai/") {
-        return svipImageOk([
-          { title: "One", imageUrl: "https://93.184.216.34/one.png", url: "https://example.com/one", width: 100, height: 100 },
-          { title: "Two", imageUrl: "https://93.184.216.34/two.png", url: "https://example.com/two", width: 200, height: 120 },
-        ]);
-      }
-      return imageBytesResponse();
-    });
+    const withExceptions = installMockFetch(() =>
+      svipImageOk([
+        { title: "One", imageUrl: "https://images.example/one.png", url: "https://example.com/one", width: 100, height: 100 },
+        { title: "Two", imageUrl: "https://images.example/two.png", url: "https://example.com/two", width: 100, height: 100 },
+      ], {
+        sheets: [{ mime_type: "image/png", data: PNG_B64, width: 100, height: 100, results: [1, 2] }],
+        sheet_exceptions: [
+          { result: 1, drawn: true, reason: "tile was blurry\u0007 please retry" },
+          { result: 2, drawn: false, reason: "tile omitted from sheet\n" },
+          { result: "bad", reason: "ignored" },
+        ],
+      }),
+    );
     try {
-      const result = await createWebImageSearchToolDefinition().execute("t", {
+      const result = await createWebImageSearchToolDefinition().execute("t", { query: "exceptions" }, undefined, undefined, VISION_CTX);
+      assert.equal(result.content.filter((item) => item.type === "image").length, 1);
+      assert.equal(result.details.omitted, 0);
+      assert.equal(result.details.results[0].tileProblem, "tile was blurry please retry");
+      assert.equal(result.details.results[1].tileProblem, "tile omitted from sheet");
+      const text = result.content[0].text;
+      assert.match(text, /tile: tile was blurry please retry/);
+      assert.match(text, /tile: tile omitted from sheet/);
+      assert.ok(!/[\u0007]/.test(text), "exception reason control characters must be normalized");
+      assert.equal(result.details.note?.includes("tile was blurry") ?? false, false, "tile problems stay on the result row");
+    } finally {
+      withExceptions.restore();
+    }
+
+    const absent = installMockFetch(() =>
+      svipImageOk([
+        { title: "One", imageUrl: "https://images.example/one.png", url: "https://example.com/one", width: 100, height: 100 },
+      ], {
+        sheets: [{ mime_type: "image/png", data: PNG_B64, width: 100, height: 100, results: [1] }],
+      }),
+    );
+    try {
+      const result = await createWebImageSearchToolDefinition().execute("t", { query: "no exceptions" }, undefined, undefined, VISION_CTX);
+      assert.equal(result.details.results[0].tileProblem, undefined);
+      assert.equal(result.content.filter((item) => item.type === "image").length, 1);
+      assert.equal(result.details.omitted, 0);
+    } finally {
+      absent.restore();
+    }
+  }),
+);
+
+test(
+  "requested sheets that are empty clearly report no sheet attachment for every result",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      svipImageOk([
+        { title: "One", imageUrl: "https://images.example/one.png", url: "https://example.com/one", width: 100, height: 100 },
+        { title: "Two", imageUrl: "https://images.example/two.png", url: "https://example.com/two", width: 100, height: 100 },
+      ], { sheets: [] }),
+    );
+    try {
+      const result = await createWebImageSearchToolDefinition().execute("t", { query: "empty sheets" }, undefined, undefined, VISION_CTX);
+      assert.equal(JSON.parse(mock.calls[0].body).sheets, true);
+      assert.equal(result.content.filter((item) => item.type === "image").length, 0);
+      assert.equal(result.details.sheets, 0);
+      assert.equal(result.details.imagesAttached, 0);
+      assert.match(result.content[0].text, /No sheet image was returned; 2 results are available as URLs only\./);
+      assert.match(result.details.note, /No sheet image was returned; 2 results are available as URLs only\./);
+      assert.match(result.content[0].text, /image: https:\/\/images\.example\/one\.png/);
+      assert.match(result.content[0].text, /image: https:\/\/images\.example\/two\.png/);
+    } finally {
+      mock.restore();
+    }
+  }),
+);
+
+test(
+  "focus images are passed to the injected downloader, resized, and labeled before attachment",
+  withKey(async () => {
+    const mock = installMockFetch(() =>
+      svipImageOk([
+        { title: "One", imageUrl: "https://93.184.216.34/one.png", url: "https://example.com/one", width: 100, height: 100 },
+        { title: "Two", imageUrl: "https://93.184.216.34/two.png", url: "https://example.com/two", width: 200, height: 120 },
+      ]),
+    );
+    const download = fakeDownload();
+    try {
+      const result = await createWebImageSearchToolDefinition({ download }).execute("t", {
         query: "focus",
         focus: [2, 2],
       }, undefined, undefined, VISION_CTX);
-      assert.equal(mock.calls.length, 2, "deduplicated focus downloads one image");
-      const downloadCall = mock.calls[1];
-      assert.equal(downloadCall.url, "https://93.184.216.34/two.png");
-      assert.equal(downloadCall.method, "GET");
-      assert.deepEqual(downloadCall.headers, { Accept: "image/*" });
-      assert.equal(downloadCall.redirect, "manual");
+      assert.equal(mock.calls.length, 1, "search request only uses fetch");
+      assert.equal(download.calls.length, 1, "deduplicated focus downloads one image");
+      assert.equal(download.calls[0].url, "https://93.184.216.34/two.png");
 
       const labels = result.content.filter((item) => item.type === "text");
       assert.equal(labels.length, 2);
@@ -333,17 +441,16 @@ test(
 test(
   "focus download failure counts as omitted without failing the call",
   withKey(async () => {
-    const mock = installMockFetch((url) => {
-      if (url === "https://svip.jina.ai/") {
-        return svipImageOk([
-          { title: "One", imageUrl: "https://93.184.216.34/one.png", url: "https://example.com/one", width: 100, height: 100 },
-        ]);
-      }
-      return jsonResponse(500, { error: "down" });
-    });
+    const mock = installMockFetch(() =>
+      svipImageOk([
+        { title: "One", imageUrl: "https://93.184.216.34/one.png", url: "https://example.com/one", width: 100, height: 100 },
+      ]),
+    );
+    const download = fakeDownload(new Error("download down"));
     try {
-      const result = await createWebImageSearchToolDefinition().execute("t", { query: "focus", focus: [1] }, undefined, undefined, VISION_CTX);
+      const result = await createWebImageSearchToolDefinition({ download }).execute("t", { query: "focus", focus: [1] }, undefined, undefined, VISION_CTX);
       assert.equal(result.content.filter((item) => item.type === "image").length, 0);
+      assert.equal(download.calls.length, 1);
       assert.equal(result.details.omitted, 1);
       assert.equal(result.details.imagesAttached, 0);
       assert.match(result.content[0].text, /1 image could not be attached and was omitted\./);

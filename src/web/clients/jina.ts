@@ -526,9 +526,18 @@ export interface SearchJinaImagesParams {
   signal?: AbortSignal;
 }
 
+export interface JinaImageSheetException {
+  /** One-based result number whose sheet tile had a problem. */
+  result?: number;
+  drawn?: boolean;
+  reason?: string;
+}
+
 export interface JinaImageSearchOutcome {
   results: JinaImageResult[];
   sheets: JinaImageSheet[];
+  /** Optional provider-reported per-tile sheet exceptions. */
+  sheetExceptions: JinaImageSheetException[];
   endpoint: "svip.jina.ai" | "s.jina.ai";
   /** The fallback endpoint applied no recency filter. */
   recencyDropped: boolean;
@@ -608,6 +617,22 @@ function normalizeImageSheets(value: unknown): JinaImageSheet[] {
   return sheets;
 }
 
+function normalizeSheetExceptions(value: unknown): JinaImageSheetException[] {
+  if (!Array.isArray(value)) return [];
+  const exceptions: JinaImageSheetException[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.result !== "number" || !Number.isInteger(entry.result) || entry.result < 1) continue;
+    const exception: JinaImageSheetException = { result: entry.result };
+    if (typeof entry.drawn === "boolean") exception.drawn = entry.drawn;
+    const reason = normalizeProviderMetadata(entry.reason, MAX_PROVIDER_WARNING_CODE_POINTS);
+    if (reason) exception.reason = reason;
+    exceptions.push(exception);
+  }
+  return exceptions;
+}
+
 /**
  * Searches images on `svip.jina.ai`, falling back to `s.jina.ai` with
  * `X-Respond-With: no-content` on fallback-eligible failures. The legacy
@@ -635,6 +660,7 @@ export async function searchJinaImages(params: SearchJinaImagesParams): Promise<
     return {
       results: normalizeSvipImageResults(data.results),
       sheets: normalizeImageSheets(data.sheets),
+      sheetExceptions: normalizeSheetExceptions(data.sheet_exceptions),
       endpoint: "svip.jina.ai",
       recencyDropped: false,
       sheetsUnavailable: false,
@@ -659,6 +685,7 @@ export async function searchJinaImages(params: SearchJinaImagesParams): Promise<
     return {
       results: normalizeLegacyImageResults(data.data),
       sheets: [],
+      sheetExceptions: [],
       endpoint: "s.jina.ai",
       recencyDropped: Boolean(params.recency),
       sheetsUnavailable: Boolean(params.sheets),

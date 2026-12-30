@@ -29,6 +29,8 @@ const {
   magicMatchesMime,
   isForbiddenAddress,
   assertSafeImageUrl,
+  resolveSafeImageTarget,
+  buildPinnedRequestOptions,
   downloadImage,
   decodeBase64Image,
   bufferFromJsonBuffer,
@@ -46,41 +48,83 @@ const WEBP_BYTES = new Uint8Array([
   0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
 ]);
 
-function installMockFetch(handler) {
-  const calls = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    const record = {
-      url: String(url),
-      method: init?.method ?? "GET",
-      headers: {},
-      redirect: init?.redirect,
-      signal: init?.signal,
-    };
-    if (init?.headers) {
-      if (init.headers instanceof Headers) {
-        for (const [k, v] of init.headers.entries()) record.headers[k] = v;
-      } else {
-        for (const [k, v] of Object.entries(init.headers)) record.headers[k] = String(v);
-      }
-    }
-    calls.push(record);
-    return await handler(record.url, init, calls.length - 1, record);
-  };
+function makeResponse({ status = 200, headers = {}, chunks = [] } = {}) {
+  const normalized = {};
+  for (const [key, value] of Object.entries(headers)) normalized[key.toLowerCase()] = value;
+  const byteChunks = chunks.map((chunk) => (typeof chunk === "string" ? Buffer.from(chunk) : chunk));
+  let destroyed = false;
+  let readStarted = false;
   return {
-    calls,
-    restore() {
-      globalThis.fetch = original;
+    response: {
+      status,
+      headers: {
+        get(name) {
+          const value = normalized[String(name).toLowerCase()];
+          return value === undefined ? null : String(value);
+        },
+      },
+      body: {
+        async *[Symbol.asyncIterator]() {
+          readStarted = true;
+          for (const chunk of byteChunks) {
+            if (destroyed) return;
+            yield chunk;
+          }
+        },
+      },
+      destroy() {
+        destroyed = true;
+      },
+    },
+    state: {
+      get destroyed() {
+        return destroyed;
+      },
+      get readStarted() {
+        return readStarted;
+      },
     },
   };
 }
 
-function imageResponse(bytes, contentType = "image/png", status = 200) {
-  return new Response(bytes, { status, headers: { "content-type": contentType } });
+function imageResponse(bytes, contentType = "image/png", status = 200, headers = {}) {
+  return makeResponse({ status, headers: { "content-type": contentType, ...headers }, chunks: [bytes] }).response;
 }
 
 function redirectResponse(location, status = 302) {
-  return new Response(null, { status, headers: { location } });
+  return makeResponse({ status, headers: { location } }).response;
+}
+
+let activeRequest = null;
+
+function installMockTransport(handler) {
+  const previous = activeRequest;
+  const calls = [];
+  const impl = async (url, pinned, signal) => {
+    const record = {
+      url: url.toString(),
+      parsedUrl: url,
+      pinned: { ...pinned },
+      signal,
+    };
+    calls.push(record);
+    return await handler(record.url, pinned, signal, calls.length - 1, record);
+  };
+  activeRequest = impl;
+  return {
+    calls,
+    request: impl,
+    restore() {
+      if (activeRequest === impl) activeRequest = previous;
+    },
+  };
+}
+
+function download(url, options = {}) {
+  return downloadImage(url, {
+    ...(activeRequest ? { request: activeRequest } : {}),
+    ...options,
+  });
 }
 
 const tests = [];
@@ -117,7 +161,9 @@ test("private, loopback, link-local, CGNAT, multicast, and reserved addresses ar
     "192.0.2.5", "198.18.0.1", "198.51.100.3", "203.0.113.9",
     "::1", "::", "fc00::1", "fdff:ffff::1", "fe80::1", "febf::1", "ff02::1",
     "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:192.168.1.1", "::ffff:7f00:1",
-    "2001:db8::1",
+    "::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1", "fec0::1", "fec0:ffff::1",
+    "2002:7f00:0001::1", "2002:0808:0808::1", "64:ff9b::127.0.0.1", "64:ff9b::8.8.8.8",
+    "64:ff9b:1::1", "2001::1", "2001:0000:4136:e378:8000:63bf:3fff:fdd2", "2001:db8::1", "100::1",
   ];
   for (const address of blocked) {
     assert.equal(isForbiddenAddress(address), true, `${address} must be forbidden`);
@@ -174,44 +220,120 @@ test("hostname validation uses injected DNS lookup and rejects any private answe
   );
 });
 
-test("downloadImage sends only an image Accept header and never Authorization", async () => {
-  const mock = installMockFetch(() => imageResponse(PNG_BYTES));
+test("resolveSafeImageTarget pins the validated IP literal or first resolved address", async () => {
+  const literal = await resolveSafeImageTarget("https://93.184.216.34/a.png");
+  assert.deepEqual(literal.pinned, { address: "93.184.216.34", family: 4 });
+  const ipv6Literal = await resolveSafeImageTarget("https://[2606:4700:4700::1111]/a.png");
+  assert.deepEqual(ipv6Literal.pinned, { address: "2606:4700:4700::1111", family: 6 });
+  const lookups = [];
+  const resolved = await resolveSafeImageTarget("https://images.example/a.png", async (hostname, options) => {
+    lookups.push({ hostname, options });
+    return [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:4700:4700::1111", family: 6 },
+    ];
+  });
+  assert.deepEqual(resolved.pinned, { address: "93.184.216.34", family: 4 });
+  assert.deepEqual(lookups, [{ hostname: "images.example", options: { all: true } }]);
+});
+
+test("pinned request options preserve hostname, Host, TLS servername, and resolve only the checked IP", async () => {
+  const pinned = { address: "93.184.216.34", family: 4 };
+  const options = buildPinnedRequestOptions(new URL("https://images.example:8443/a/b.png?x=1"), pinned);
+  assert.equal(options.protocol, "https:");
+  assert.equal(options.hostname, "images.example");
+  assert.equal(options.hostHeader, "images.example:8443");
+  assert.equal(options.servername, "images.example");
+  assert.equal(options.port, 8443);
+  assert.equal(options.path, "/a/b.png?x=1");
+  assert.deepEqual(options.headers, { Accept: "image/*", Host: "images.example:8443" });
+  assert.equal(options.headers.Authorization, undefined);
+  assert.equal(options.headers.authorization, undefined);
+  const single = await new Promise((resolve, reject) => {
+    options.lookup("images.example", { all: false }, (error, address, family) => {
+      if (error) reject(error);
+      else resolve({ address, family });
+    });
+  });
+  assert.deepEqual(single, pinned);
+  const all = await new Promise((resolve, reject) => {
+    options.lookup("images.example", { all: true }, (error, addresses) => {
+      if (error) reject(error);
+      else resolve(addresses);
+    });
+  });
+  assert.deepEqual(all, [{ address: pinned.address, family: pinned.family }]);
+
+  const ipv6 = buildPinnedRequestOptions(
+    new URL("http://[2606:4700:4700::1111]/x.png"),
+    { address: "2606:4700:4700::1111", family: 6 },
+  );
+  assert.equal(ipv6.hostname, "2606:4700:4700::1111");
+  assert.equal(ipv6.hostHeader, "[2606:4700:4700::1111]");
+  assert.equal(ipv6.servername, undefined);
+  assert.deepEqual(ipv6.headers, { Accept: "image/*", Host: "[2606:4700:4700::1111]" });
+});
+
+test("downloadImage pins the single checked IP per redirect hop without a second DNS resolution or global fetch", async () => {
+  const lookups = [];
+  const answers = [
+    [{ address: "93.184.216.34", family: 4 }],
+    [{ address: "2606:4700:4700::1111", family: 6 }],
+  ];
+  const lookup = async (hostname, options) => {
+    lookups.push({ hostname, options });
+    if (lookups.length > answers.length) throw new Error("unexpected second DNS resolution");
+    return answers[lookups.length - 1];
+  };
+  const mock = installMockTransport((url) => {
+    if (url === "https://rebind.example/start.png") return redirectResponse("https://next.example/final.png");
+    return imageResponse(PNG_BYTES);
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => {
+    throw new Error("image downloads must not use global fetch");
+  };
   try {
-    const result = await downloadImage("https://93.184.216.34/picture.png");
+    const result = await download("https://rebind.example/start.png", { lookup });
     assert.equal(result.mimeType, "image/png");
-    assert.equal(result.finalUrl, "https://93.184.216.34/picture.png");
-    assert.deepEqual([...result.bytes], [...PNG_BYTES]);
-    assert.equal(mock.calls.length, 1);
-    const call = mock.calls[0];
-    assert.equal(call.method, "GET");
-    assert.equal(call.redirect, "manual");
-    assert.deepEqual(call.headers, { Accept: "image/*" });
-    assert.equal(call.headers.Authorization, undefined);
-    assert.equal(call.headers.authorization, undefined);
+    assert.equal(result.finalUrl, "https://next.example/final.png");
+    assert.equal(lookups.length, 2, "exactly one lookup per hop");
+    assert.deepEqual(lookups.map((call) => call.hostname), ["rebind.example", "next.example"]);
+    assert.ok(lookups.every((call) => call.options?.all === true));
+    assert.equal(mock.calls.length, 2);
+    assert.deepEqual(mock.calls.map((call) => call.url), [
+      "https://rebind.example/start.png",
+      "https://next.example/final.png",
+    ]);
+    assert.deepEqual(mock.calls.map((call) => call.pinned), [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:4700:4700::1111", family: 6 },
+    ]);
   } finally {
+    globalThis.fetch = originalFetch;
     mock.restore();
   }
 });
 
 test("downloadImage enforces the redirect hop limit and revalidates each target", async () => {
-  let mock = installMockFetch((url, _init, index) => {
+  let mock = installMockTransport((url, _init, index) => {
     if (url === "https://93.184.216.34/start.png") return redirectResponse("https://93.184.216.34/one.png");
     if (url === "https://93.184.216.34/one.png") return redirectResponse("/two.png");
     if (url === "https://93.184.216.34/two.png") return redirectResponse("https://93.184.216.34/three.png");
     return imageResponse(PNG_BYTES);
   });
   try {
-    const result = await downloadImage("https://93.184.216.34/start.png");
+    const result = await download("https://93.184.216.34/start.png");
     assert.equal(result.finalUrl, "https://93.184.216.34/three.png");
     assert.equal(mock.calls.length, 4);
   } finally {
     mock.restore();
   }
 
-  mock = installMockFetch((url, _init, index) => redirectResponse(`https://93.184.216.34/hop-${index + 1}.png`));
+  mock = installMockTransport((url, _init, index) => redirectResponse(`https://93.184.216.34/hop-${index + 1}.png`));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/hop-0.png"),
+      () => download("https://93.184.216.34/hop-0.png"),
       (error) => error.code === "too-many-redirects",
     );
     assert.equal(mock.calls.length, 4, "initial request plus three redirects");
@@ -219,13 +341,13 @@ test("downloadImage enforces the redirect hop limit and revalidates each target"
     mock.restore();
   }
 
-  mock = installMockFetch((url) => {
+  mock = installMockTransport((url) => {
     if (url === "https://93.184.216.34/start.png") return redirectResponse("http://127.0.0.1/internal.png");
     return imageResponse(PNG_BYTES);
   });
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/start.png"),
+      () => download("https://93.184.216.34/start.png"),
       (error) => error.code === "forbidden-address",
     );
     assert.equal(mock.calls.length, 1, "redirect target must be rejected before it is fetched");
@@ -233,10 +355,10 @@ test("downloadImage enforces the redirect hop limit and revalidates each target"
     mock.restore();
   }
 
-  mock = installMockFetch(() => redirectResponse("file:///etc/passwd"));
+  mock = installMockTransport(() => redirectResponse("file:///etc/passwd"));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/start.png"),
+      () => download("https://93.184.216.34/start.png"),
       (error) => error.code === "unsafe-url",
     );
     assert.equal(mock.calls.length, 1);
@@ -246,65 +368,86 @@ test("downloadImage enforces the redirect hop limit and revalidates each target"
 });
 
 test("downloadImage rejects disallowed MIME types and magic mismatches", async () => {
-  let mock = installMockFetch(() => imageResponse(new TextEncoder().encode("<svg></svg>"), "image/svg+xml"));
+  let mock = installMockTransport(() => imageResponse(new TextEncoder().encode("<svg></svg>"), "image/svg+xml"));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/icon.svg"),
+      () => download("https://93.184.216.34/icon.svg"),
       (error) => error.code === "unsupported-type",
     );
   } finally {
     mock.restore();
   }
 
-  mock = installMockFetch(() => imageResponse(JPEG_BYTES, "image/png"));
+  mock = installMockTransport(() => imageResponse(JPEG_BYTES, "image/png"));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/mismatch.png"),
+      () => download("https://93.184.216.34/mismatch.png"),
       (error) => error.code === "magic-mismatch",
     );
   } finally {
     mock.restore();
   }
 
-  mock = installMockFetch(() => imageResponse(GIF_BYTES, "image/gif; charset=binary"));
+  mock = installMockTransport(() => imageResponse(GIF_BYTES, "image/gif; charset=binary"));
   try {
-    const result = await downloadImage("https://93.184.216.34/anim.gif");
+    const result = await download("https://93.184.216.34/anim.gif");
     assert.equal(result.mimeType, "image/gif");
   } finally {
     mock.restore();
   }
 });
 
-test("downloadImage cancels the stream once the byte limit is exceeded", async () => {
-  let cancelled = false;
-  const mock = installMockFetch(() => {
-    const stream = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new Uint8Array(16));
-        controller.enqueue(new Uint8Array(16));
+test("downloadImage rejects a Content-Length above maxBytes before reading the body", async () => {
+  let built;
+  const mock = installMockTransport(() => {
+    built = makeResponse({
+      headers: {
+        "content-type": "image/png",
+        "content-length": String(IMAGE_DOWNLOAD_MAX_BYTES + 1),
       },
-      cancel() {
-        cancelled = true;
-      },
+      chunks: [new Uint8Array(16)],
     });
-    return new Response(stream, { status: 200, headers: { "content-type": "image/png" } });
+    return built.response;
   });
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/big.png", { maxBytes: 16 }),
-      (error) => error.code === "too-large",
+      () => download("https://93.184.216.34/declared-big.png"),
+      (error) => error instanceof ImageDownloadError && error.code === "too-large",
     );
-    assert.equal(cancelled, true, "reader must be cancelled after exceeding the limit");
+    assert.equal(built.state.readStarted, false, "body must not be read after Content-Length rejection");
+    assert.equal(built.state.destroyed, true, "response must be destroyed immediately");
   } finally {
     mock.restore();
   }
 });
 
+test("downloadImage keeps the streaming byte cap for missing or forged Content-Length", async () => {
+  for (const headers of [{ "content-type": "image/png" }, { "content-type": "image/png", "content-length": "16" }]) {
+    let built;
+    const mock = installMockTransport(() => {
+      built = makeResponse({
+        headers,
+        chunks: [new Uint8Array(16), new Uint8Array(16)],
+      });
+      return built.response;
+    });
+    try {
+      await assert.rejects(
+        () => download("https://93.184.216.34/big.png", { maxBytes: 16 }),
+        (error) => error instanceof ImageDownloadError && error.code === "too-large",
+      );
+      assert.equal(built.state.destroyed, true, "response must be destroyed after exceeding the limit");
+    } finally {
+      mock.restore();
+    }
+  }
+});
+
 test("downloadImage enforces its timeout independently of the transport", async () => {
-  const mock = installMockFetch(() => new Promise(() => {}));
+  const mock = installMockTransport(() => new Promise(() => {}));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/slow.png", { timeoutMs: 20 }),
+      () => download("https://93.184.216.34/slow.png", { timeoutMs: 20 }),
       (error) => error instanceof ImageDownloadError && error.code === "timeout",
     );
   } finally {
@@ -315,17 +458,18 @@ test("downloadImage enforces its timeout independently of the transport", async 
 test("downloadImage propagates caller cancellation without starting a request", async () => {
   const pre = new AbortController();
   pre.abort();
-  const mock = installMockFetch(() => imageResponse(PNG_BYTES));
+  const mock = installMockTransport(() => imageResponse(PNG_BYTES));
   try {
     await assert.rejects(
-      () => downloadImage("https://93.184.216.34/a.png", { signal: pre.signal }),
+      () => download("https://93.184.216.34/a.png", { signal: pre.signal }),
       (error) => error.name === "AbortError",
     );
     assert.equal(mock.calls.length, 0);
 
     const controller = new AbortController();
-    const cancelMock = installMockFetch((_url, init) => new Promise((_resolve, reject) => {
-      init.signal.addEventListener("abort", () => {
+    let cancelMock;
+    cancelMock = installMockTransport((_url, _pinned, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
         const error = new Error("aborted");
         error.name = "AbortError";
         reject(error);
@@ -334,7 +478,7 @@ test("downloadImage propagates caller cancellation without starting a request", 
     }));
     try {
       await assert.rejects(
-        () => downloadImage("https://93.184.216.34/b.png", { signal: controller.signal, timeoutMs: 5_000 }),
+        () => download("https://93.184.216.34/b.png", { signal: controller.signal, timeoutMs: 5_000 }),
         (error) => error.name === "AbortError",
       );
     } finally {
@@ -348,7 +492,7 @@ test("downloadImage propagates caller cancellation without starting a request", 
 test("downloadImage caps concurrent transfers at three", async () => {
   let active = 0;
   let maxActive = 0;
-  const mock = installMockFetch(async () => {
+  const mock = installMockTransport(async () => {
     active += 1;
     maxActive = Math.max(maxActive, active);
     await new Promise((resolve) => setTimeout(resolve, 15));
@@ -357,7 +501,7 @@ test("downloadImage caps concurrent transfers at three", async () => {
   });
   try {
     const results = await Promise.all(
-      Array.from({ length: 6 }, (_, index) => downloadImage(`https://93.184.216.34/${index}.png`)),
+      Array.from({ length: 6 }, (_, index) => download(`https://93.184.216.34/${index}.png`)),
     );
     assert.equal(results.length, 6);
     assert.equal(IMAGE_DOWNLOAD_MAX_CONCURRENCY, 3);

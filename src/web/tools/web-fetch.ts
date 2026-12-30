@@ -304,7 +304,8 @@ async function fetchScreenshotOutcome(
   apiKey: string,
   noCache: boolean,
   vision: boolean,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  download: typeof downloadImage,
 ): Promise<WebFetchOutcome> {
   try {
     const captured = await fetchJinaScreenshot(url, mode, apiKey, { noCache, signal });
@@ -317,7 +318,7 @@ async function fetchScreenshotOutcome(
     // Non-vision models never need the pixels; skip the anonymous download.
     if (vision && !bytes && captured.imageUrl) {
       try {
-        const downloaded = await downloadImage(captured.imageUrl, { signal });
+        const downloaded = await download(captured.imageUrl, { signal });
         bytes = downloaded.bytes;
         mimeType = downloaded.mimeType;
         source = "url";
@@ -385,7 +386,15 @@ async function fetchScreenshotOutcome(
   }
 }
 
-export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
+export type WebFetchDownloader = typeof downloadImage;
+
+export interface WebFetchDeps {
+  /** Replaces the pinned image download path in tests. */
+  download?: WebFetchDownloader;
+}
+
+export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefinition<any, any> {
+  const download = deps.download ?? downloadImage;
   return {
     name: "web_fetch",
     label: "Web fetch",
@@ -616,7 +625,7 @@ export function createWebFetchToolDefinition(): ToolDefinition<any, any> {
         const vision = supportsVision(ctx);
         const outcomes = await Promise.all(urls.map((url) =>
           captureMode
-            ? fetchScreenshotOutcome(url, captureMode, apiKey, params.no_cache === true, vision, signal)
+            ? fetchScreenshotOutcome(url, captureMode, apiKey, params.no_cache === true, vision, signal, download)
             : webFetchWithQuestion(url, apiKey, contentOptions, signal),
         ));
 

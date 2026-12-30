@@ -25,7 +25,13 @@ tool falls back to `POST https://s.jina.ai/` with `{ q, type: "images", num,
 gl?, hl? }` and `X-Respond-With: no-content`. The legacy response uses
 `imageWidth`, `imageHeight`, and `source`; those fields are mapped into the
 common result shape, and the result states that sheets and recency are not
-available on the fallback path.
+available on the fallback path. Optional `sheet_exceptions` entries
+(`{ result, drawn, reason }`) are normalized and attached to the matching
+result's `tileProblem`; an absent field is tolerated silently. If sheets were
+requested for a vision model but none were returned or none could be decoded
+and resized, the model text states that no sheet image was attached and how
+many results are available as URLs only. The non-vision-model note is included
+whenever the model cannot receive images, including with `return_urls: true`.
 
 `web_search` with `recency` follows the same split. It sends `{ q, num, tbs,
 gl?, hl? }` to `svip.jina.ai`, appends `(<query>) (site:a OR site:b)` operators
@@ -74,20 +80,33 @@ valid image nor degraded `content` exists, that page reports an error.
 ### Image downloads are anonymous, bounded, and SSRF-safe
 
 `src/web/shared/image-download.ts` is the single owner of image acquisition and
-resizing. It accepts only `http:` and `https:` URLs, resolves IP literals
-directly and hostnames through an injectable DNS lookup, and rejects loopback,
-private, link-local, CGNAT, unspecified, multicast, and reserved addresses
-(including IPv4-mapped IPv6). Redirects are manual, capped at three hops, and
-re-validated for protocol and destination on every hop.
+resizing. It accepts only `http:` and `https:` URLs, validates IP literals
+directly, and resolves hostnames through exactly one injectable DNS `all: true`
+lookup per hop. Every answer must be public. Rejected ranges cover loopback,
+private, link-local, CGNAT, unspecified, multicast, documentation, and
+reserved addresses, including IPv4-mapped and IPv4-translated IPv6, NAT64
+(`64:ff9b::/96` and `64:ff9b:1::/48`), Teredo, 6to4, deprecated site-local
+(`fec0::/10`), and discard-only (`100::/64`) prefixes.
+
+The default transport uses `node:http`/`node:https` `request(...)` with a
+custom `lookup` callback that returns the single IP validated for that hop, so
+DNS rebinding or a second resolution cannot change the destination between the
+SSRF check and the socket connection. The original hostname stays in the HTTP
+`Host` header and TLS `servername`, preserving SNI and certificate hostname
+verification. Redirects are manual, capped at three hops, and each hop repeats
+URL validation, the single DNS lookup, and the pinned-IP connection. Tests
+inject the resolver and transport without network access.
 
 Requests carry only `Accept: image/*` and never an `Authorization` header; the
 Jina key stays on the provider request that produced the signed URL. Responses
 must declare one of `image/jpeg`, `image/png`, `image/webp`, or `image/gif`
 (`image/svg+xml` is rejected), and the binary magic bytes must agree with the
-declared MIME. Bodies stream in memory with a 10 MB cap and immediate reader
-cancellation past the limit, a 15-second timeout merged with the caller
-signal, and a three-download concurrency cap. Base64 and Buffer payloads are
-validated with the same magic-byte, MIME, and size rules.
+declared MIME. A valid `Content-Length` above 10 MB rejects before any body
+read and destroys the response; missing or forged headers still hit the
+streaming byte cap with immediate response destruction past the limit. The
+body stays in memory with a 15-second timeout merged with the caller signal and
+a three-download concurrency cap. Base64 and Buffer payloads are validated with
+the same magic-byte, MIME, and size rules.
 
 `prepareImageContent` wraps Pi's public `resizeImage` with `maxBytes:
 1_500_000`, `jpegQuality: 80`, and per-purpose dimensions (`2048×2048` for
