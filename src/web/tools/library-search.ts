@@ -130,7 +130,7 @@ export function createLibrarySearchToolDefinition() {
       limit: Type.Optional(
         Type.Integer({ minimum: MIN_LIBRARY_SEARCH_LIMIT, maximum: MAX_LIBRARY_SEARCH_LIMIT, default: DEFAULT_LIBRARY_SEARCH_LIMIT, description: `Maximum candidates to return (default: ${DEFAULT_LIBRARY_SEARCH_LIMIT})` }),
       ),
-    }),
+    }, { additionalProperties: false }),
     async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void) {
       const libraryName = String(params.libraryName ?? "").trim();
       const query = String(params.query ?? "").trim();

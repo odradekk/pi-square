@@ -421,4 +421,99 @@ function renderResult(decorated, args, details, text, opts = {}) {
   runtime.dispose();
 }
 
+// ─── 16. New web options and metadata render in expanded records ───
+
+{
+  const runtime = newRuntime();
+  const search = decorateInternalTool(makeDef("web_search"), () => runtime);
+  const searchArgs = { queries: ["ai news"], kind: "news" };
+  const searchDetails = {
+    queries: ["ai news"], failedQueries: [], count: 5, phase: "done",
+    totalBeforeDedup: 1, totalAfterDedup: 1,
+    results: [{ title: "AI News", url: "https://news.example/story", description: "Latest", provenance: "[q1#1]", date: "2024-01-02", source: "News Source" }],
+  };
+  const searchResult = renderResult(search, searchArgs, searchDetails, "[1] AI News", { expanded: true });
+  const searchText = stripVTControlCharacters(searchResult.render(100).join("\n"));
+  assert.match(searchText, /kind news/, "option row shows news kind");
+  assert.match(searchText, /2024-01-02/, "result record shows date");
+  assert.match(searchText, /News Source/, "result record shows source");
+
+  const fetch = decorateInternalTool(makeDef("web_fetch"), () => runtime);
+  const fetchArgs = {
+    urls: ["https://example.com/page"],
+    target_selector: "main",
+    remove_selector: ".ads",
+    wait_for_selector: "#app",
+    retain_links: "text",
+    strip_images: true,
+  };
+  const fetchDetails = {
+    urls: ["https://example.com/page"], succeeded: 1, failed: 0, phase: "done", warningCount: 1,
+    pages: [{
+      url: "https://example.com/page", title: "Page", lines: 10, tokens: 100, retried: false,
+      publishedTime: "2024-05-06", warning: "Captcha detected", start: 0, end: 100, bodyStart: 20,
+    }],
+  };
+  const fetchResult = renderResult(fetch, fetchArgs, fetchDetails, "## Page\nURL: https://example.com/page", { expanded: true });
+  const fetchText = stripVTControlCharacters(fetchResult.render(100).join("\n"));
+  assert.match(fetchText, /target main/, "option row shows target selector");
+  assert.match(fetchText, /remove \.ads/, "option row shows remove selector");
+  assert.match(fetchText, /wait #app/, "option row shows wait selector");
+  assert.match(fetchText, /retain_links\s+text/, "option row shows retain_links");
+  assert.match(fetchText, /strip_images/, "option row shows strip_images");
+  assert.match(fetchText, /published\s+2024-05-06/, "record shows published time");
+  assert.match(fetchText, /Warnings/, "expanded view shows a warnings section");
+  assert.match(fetchText, /Captcha detected/, "expanded view shows the reader warning");
+  for (const width of [39, 40, 63, 64, 80, 99, 100, 120]) {
+    assert.ok(fetchResult.render(width).every((line) => visibleWidth(line) <= width), `web_fetch metadata bounded at ${width}`);
+  }
+  runtime.dispose();
+}
+
+// ─── 17. Collapsed rows stay single-line and narrow search metadata renders ───
+
+{
+  const runtime = newRuntime();
+  const fetch = decorateInternalTool(makeDef("web_fetch"), () => runtime);
+  const fetchArgs = { urls: ["https://example.com/page"], mode: "readable" };
+  const basePage = { url: "https://example.com/page", title: "Page", lines: 10, tokens: 100, retried: false, start: 0, end: 100, bodyStart: 20 };
+  const defaultDetails = {
+    urls: ["https://example.com/page"], succeeded: 1, failed: 0, phase: "done",
+    pages: [basePage],
+  };
+  const defaultResult = renderResult(fetch, fetchArgs, defaultDetails, "## Page\nURL: https://example.com/page", { expanded: false });
+  const defaultLines = defaultResult.render(100);
+  assert.equal(defaultLines.length, 1, "collapsed default web_fetch renders exactly one row");
+  assert.match(stripVTControlCharacters(defaultLines.join("\n")), /1 page fetched/);
+
+  const warningDetails = {
+    ...defaultDetails,
+    warningCount: 1,
+    pages: [{ ...basePage, warning: "Captcha detected", publishedTime: "2024-05-06" }],
+  };
+  const warningResult = renderResult(fetch, fetchArgs, warningDetails, "## Page\nWarning: Captcha detected", { expanded: false });
+  const warningLines = warningResult.render(100);
+  assert.equal(warningLines.length, 1, "collapsed warning web_fetch renders exactly one row");
+  const warningText = stripVTControlCharacters(warningLines.join("\n"));
+  assert.match(warningText, /1 page fetched/);
+  assert.doesNotMatch(warningText, /Captcha detected/, "collapsed row hides the warning payload");
+
+  const search = decorateInternalTool(makeDef("web_search"), () => runtime);
+  const searchArgs = { queries: ["ai news"], kind: "news" };
+  const searchDetails = {
+    queries: ["ai news"], failedQueries: [], count: 5, phase: "done",
+    totalBeforeDedup: 1, totalAfterDedup: 1,
+    results: [{ title: "AI News", url: "https://news.example/story", description: "Latest", provenance: "[q1#1]", date: "2024-01-02", source: "News Source" }],
+  };
+  const searchResult = renderResult(search, searchArgs, searchDetails, "[1] AI News", { expanded: true });
+  for (const width of [39, 40, 63, 64, 80]) {
+    const lines = searchResult.render(width);
+    assert.ok(lines.every((line) => visibleWidth(line) <= width), `search metadata bounded at ${width}`);
+    const text = stripVTControlCharacters(lines.join("\n"));
+    assert.match(text, /2024-01-02/, `search date renders at width ${width}`);
+    assert.match(text, /News Source/, `search source renders at width ${width}`);
+  }
+  runtime.dispose();
+}
+
 console.log("web_search and web_fetch display tests: OK");

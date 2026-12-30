@@ -63,6 +63,15 @@ try {
     "ask", "library_docs", "library_search", "ssh", "todo",
     "web_fetch", "web_search",
   ]);
+  for (const name of ["web_search", "web_fetch", "library_search", "library_docs"]) {
+    const tool = tools.get(name);
+    assert.equal(tool?.parameters?.type, "object", `${name} parameters must be an object schema`);
+    assert.equal(tool?.parameters?.additionalProperties, false, `${name} parameters must reject unknown fields`);
+    assert.equal(tool?.parameters?.anyOf, undefined, `${name} parameters must not use top-level anyOf`);
+    assert.equal(tool?.parameters?.oneOf, undefined, `${name} parameters must not use top-level oneOf`);
+  }
+  assert.deepEqual(tools.get("web_search")?.parameters?.properties?.kind?.enum, ["web", "news"]);
+  assert.deepEqual(tools.get("web_fetch")?.parameters?.properties?.retain_links?.enum, ["all", "text", "none"]);
   const sshTool = tools.get("ssh");
   assert.equal(sshTool.parameters.type, "object");
   assert.equal(sshTool.parameters.anyOf, undefined);

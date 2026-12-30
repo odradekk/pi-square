@@ -1,16 +1,24 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { getServiceKey } from "../shared/auth";
 import { errorMessage, isAbortError } from "../shared/errors";
 import { searchJina, type JinaSearchEntry } from "../clients/jina";
-import { normalizeUrl } from "../shared/render";
+import {
+  MAX_PROVIDER_DATE_CODE_POINTS,
+  MAX_PROVIDER_SOURCE_CODE_POINTS,
+  normalizeProviderMetadata,
+  normalizeUrl,
+} from "../shared/render";
 import {
   DEFAULT_WEB_SEARCH_LIMIT,
   MAX_WEB_SEARCH_LIMIT,
   MIN_WEB_SEARCH_LIMIT,
   RRF_K,
+  WEB_SEARCH_KINDS,
   type WebSearchDetails,
   type WebSearchFailedQuery,
+  type WebSearchKind,
   type WebSearchResult,
   type WebSearchResultDetail,
   type WebSearchResultMatch,
@@ -25,6 +33,8 @@ interface MergedEntry {
   matches: WebSearchResultMatch[];
   bestRank: number;
   firstQueryIndex: number;
+  date?: string;
+  source?: string;
 }
 
 function normalizeSite(site: string): string | null {
@@ -68,7 +78,7 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
     name: "web_search",
     label: "Web search",
     description:
-      "Search the web using one to three queries via Jina. Returns ranked result summaries with titles, URLs, and descriptions, merged across queries using Reciprocal Rank Fusion. Partial query failure is reported per query.",
+      "Search the web using one to three queries via Jina. Returns ranked result summaries with titles, URLs, descriptions, and dates or sources when the provider reports them, merged across queries using Reciprocal Rank Fusion. Partial query failure is reported per query. Set kind to \"news\" for news results; the provider bills news results at a higher rate (5×).",
     promptSnippet: "Use web_search to find information on the web. Accepts one to three queries and returns ranked summaries.",
     parameters: Type.Object({
       queries: Type.Array(Type.String(), {
@@ -92,7 +102,12 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
         Type.String({ minLength: 2, maxLength: 2, pattern: "^[A-Za-z]{2}$", description: "Two-letter country code (e.g. 'US'), uppercased" }),
       ),
       no_cache: Type.Optional(Type.Boolean({ description: "Bypass Jina cache when true" })),
-    }),
+      kind: Type.Optional(
+        StringEnum(WEB_SEARCH_KINDS, {
+          description: `"web" returns general web results (default); "news" requests news results and is billed by the provider at a higher rate (5×)`,
+        }),
+      ),
+    }, { additionalProperties: false }),
     async execute(_toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (update: any) => void) {
       const rawQueries: string[] = (Array.isArray(params.queries) ? params.queries : [])
         .map((query: unknown) => String(query).trim())
@@ -132,6 +147,11 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
         return webSearchInputError(queries, count, "country must be a two-letter code");
       }
 
+      if (params.kind !== undefined && params.kind !== "web" && params.kind !== "news") {
+        return webSearchInputError(queries, count, "kind must be \"web\" or \"news\"");
+      }
+      const kind: WebSearchKind = params.kind === "news" ? "news" : "web";
+
       const apiKey = getServiceKey("jina", "JINA_API_KEY");
       if (!apiKey) {
         return {
@@ -168,6 +188,7 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
                 language,
                 country,
                 noCache: params.no_cache,
+                kind,
                 signal,
               });
               return { ok: true as const, qi, query, entries };
@@ -225,6 +246,8 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
               }
               existing.bestRank = Math.min(existing.bestRank, oneBasedRank);
               existing.firstQueryIndex = Math.min(existing.firstQueryIndex, qi);
+              if (!existing.date && entry.date) existing.date = entry.date;
+              if (!existing.source && entry.source) existing.source = entry.source;
             } else {
               merged.set(norm, {
                 title: entry.title,
@@ -235,6 +258,8 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
                 matches: [{ query, rank: oneBasedRank }],
                 bestRank: oneBasedRank,
                 firstQueryIndex: qi,
+                ...(entry.date ? { date: entry.date } : {}),
+                ...(entry.source ? { source: entry.source } : {}),
               });
             }
           }
@@ -254,15 +279,20 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
           url: e.url,
           description: e.description,
           matches: e.matches,
+          ...(e.date ? { date: e.date } : {}),
+          ...(e.source ? { source: e.source } : {}),
         }));
 
         // Lightweight structured copy for TUI rendering; the full model text
-        // is assembled separately below and must stay byte-for-byte stable.
+        // is assembled separately below and stays byte-for-byte stable when
+        // no date or source metadata is present.
         const resultDetails: WebSearchResultDetail[] = results.map((r) => ({
           title: r.title,
           url: r.url,
           description: r.description,
           provenance: formatProvenance(r.matches, queries),
+          ...(r.date ? { date: r.date } : {}),
+          ...(r.source ? { source: r.source } : {}),
         }));
 
         const lines: string[] = [];
@@ -271,6 +301,12 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
           lines.push(`[${i + 1}] ${r.title}`);
           lines.push(`    ${r.url}`);
           if (r.description) lines.push(`    ${r.description}`);
+          const meta: string[] = [];
+          const date = normalizeProviderMetadata(r.date, MAX_PROVIDER_DATE_CODE_POINTS);
+          const source = normalizeProviderMetadata(r.source, MAX_PROVIDER_SOURCE_CODE_POINTS);
+          if (date) meta.push(`Date: ${date}`);
+          if (source) meta.push(`Source: ${source}`);
+          if (meta.length > 0) lines.push(`    ${meta.join(" · ")}`);
           lines.push(`    ${formatProvenance(r.matches, queries)}`);
           lines.push("");
         }

@@ -101,7 +101,7 @@ Both shell tools use the shared operational interface renderer. Calls show the c
 
 ## Web and library documentation tools
 
-The `web_search` and `web_fetch` tools run through Jina, and the `library_search` and `library_docs` tools run through Context7; all four use the shared operational interface renderer. `library_search` discovers library candidates and exact Context7 library IDs, and `library_docs` retrieves bounded documentation for one exact library ID — pass the ID returned by `library_search` into `library_docs`. Calls expose allowlisted query, URL, mode, limit, and cache metadata. Collapsed results show bounded counts, status, phase, truncation, and error metadata without result content; expanded results reveal the unchanged model-facing ranked or Markdown text within the configured display budget. Display copies remove terminal controls, neutralize unsafe credential forms, and preserve provider ordering.
+The `web_search` and `web_fetch` tools run through Jina, and the `library_search` and `library_docs` tools run through Context7; all four use the shared operational interface renderer. `library_search` discovers library candidates and exact Context7 library IDs, and `library_docs` retrieves bounded documentation for one exact library ID — pass the ID returned by `library_search` into `library_docs`. Calls expose allowlisted query, URL, mode, limit, cache, search-kind, selector, and media metadata. Collapsed results show bounded counts, status, phase, truncation, and error metadata without result content; expanded results reveal the unchanged model-facing ranked or Markdown text within the configured display budget. Display copies remove terminal controls, neutralize unsafe credential forms, and preserve provider ordering.
 
 Set `JINA_API_KEY` and `CONTEXT7_API_KEY`, or add the keys to Pi-owned `auth.json`; environment variables take precedence:
 
@@ -117,6 +117,10 @@ Set `JINA_API_KEY` and `CONTEXT7_API_KEY`, or add the keys to Pi-owned `auth.jso
 ```
 
 `web_fetch` keeps its ordinary generic HTTP(S) behavior: it accepts any ordinary URL, including a remote PDF URL when the Jina Reader can process it, with no dedicated PDF handling.
+
+`web_fetch` sends each target URL to Jina Reader in the JSON POST body so hash routes and query strings arrive intact, and accepts optional DOM inputs: `target_selector`, `remove_selector`, and `wait_for_selector` (comma-separated lists normalized), `retain_links` (`"all"`, `"text"`, or `"none"`), and `strip_images` (which removes images and cannot be combined with `describe_images`). Reader `publishedTime` and `warning` fields are surfaced additively as `Published:` and `Warning:` metadata without changing the output when they are absent.
+
+`web_search` accepts `kind: "news"` to request news results; the provider bills news searches at a higher rate (5×). Result publication dates and sources returned by Jina are shown additively in the result text and display records.
 
 ## Built-in ownership and adapters
 

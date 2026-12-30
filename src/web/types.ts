@@ -15,6 +15,8 @@ export const DEFAULT_WEB_SEARCH_LIMIT = 10;
 export const MIN_WEB_SEARCH_LIMIT = 1;
 export const MAX_WEB_SEARCH_LIMIT = 10;
 export const RRF_K = 60;
+export const WEB_SEARCH_KINDS = ["web", "news"] as const;
+export type WebSearchKind = typeof WEB_SEARCH_KINDS[number];
 
 // === Web fetch tool defaults and bounds ===
 
@@ -27,6 +29,8 @@ export const MIN_WEB_FETCH_MAX_TOKENS = 500;
 export const MAX_WEB_FETCH_MAX_TOKENS = 50_000;
 export const WEB_FETCH_THIN_CONTENT_THRESHOLD = 200;
 export const WEB_FETCH_RETRY_TIMEOUT = 30;
+export const WEB_FETCH_RETAIN_LINKS = ["all", "text", "none"] as const;
+export type WebFetchRetainLinks = typeof WEB_FETCH_RETAIN_LINKS[number];
 
 // === Shared infra ===
 
@@ -47,6 +51,8 @@ export interface WebSearchResult {
   url: string;
   description: string;
   matches: WebSearchResultMatch[];
+  date?: string;
+  source?: string;
 }
 
 /**
@@ -59,6 +65,8 @@ export interface WebSearchResultDetail {
   url: string;
   description: string;
   provenance: string;
+  date?: string;
+  source?: string;
 }
 
 export interface WebSearchFailedQuery {
@@ -108,6 +116,8 @@ export interface WebFetchDisplayPage {
   title: string;
   description?: string;
   finalUrl?: string;
+  publishedTime?: string;
+  warning?: string;
   lines: number;
   tokens?: number;
   usage?: string;
@@ -129,6 +139,8 @@ export interface WebFetchDetails {
   failedUrls: WebFetchFailedUrl[];
   /** Ordered per-page display metadata with content offsets (completed batch only). */
   pages?: WebFetchDisplayPage[];
+  /** Number of pages that carried a provider warning (completed batch only). */
+  warningCount?: number;
   phase: "fetching" | "done";
   error?: string;
 }
