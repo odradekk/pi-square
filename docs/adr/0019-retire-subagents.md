@@ -20,17 +20,18 @@ command are gone with no alias or tombstone.
 The display layer loses its `agent` tool family. The four catalog entries, the
 family itself, its Adapter v1 value, the subagent-only argument and preview
 tables in the internal adapter, and the catalog's parent/child availability
-metadata (its only reader was the child tool policy) are removed, and the
-catalog invariant that every family holds at least one tool now covers five
-families. A
-configuration that still declares `display.families.agent` is rejected as an
-unknown key by the strict Config V2 layer validation, while `display.tools`
-keeps its existing name-pattern and entry-count validation. Prompt Manager
+metadata — which had no production reader outside catalog self-validation and
+tests — are removed, and the catalog invariant that every family holds at
+least one tool now covers five families. A configuration that still declares
+`display.families.agent` is rejected as an unknown key by the strict Config V2
+layer validation, while `display.tools` keeps its existing name-pattern and
+entry-count validation. Prompt Manager
 loses the subagent catalog segment: it stays the sole owner of system-prompt
 replacement and now reports the native system prompt as its single
 `native-system` segment, returning the native prompt unchanged. The commands
 `/prompt-manager`, `/context`, and `alt+i` keep their existing views, message
-statistics, and usage bar.
+statistics, and usage bar, and the now-unused `inheritedSystemCore` helper is
+removed.
 
 Every shared foundation that no consumer kept after this retirement is removed
 with the feature rather than left as dead code. ADR-0018 kept the strict
@@ -44,23 +45,26 @@ whose only remaining consumer was Subagents. The child tool catalog
 (`src/footer/trailer.ts`, whose only producer was the roster), the child
 anchored-edit entry points (`child-read.ts`, `child-edit.ts`, `child-write.ts`),
 the child-only anchor-partition helpers, the package-path helpers, and the
-roster-only input-surface reader are deleted; the delivery core and the
-child-session executor live inside `src/subagents/` and leave with it. The
-pieces other features still use stay in place: the safe-write primitives and
-the confirmation coordinator keep their callers in anchored editing, display
-configuration writes, and SSH; the modal input-surface bracket keeps its
-call sites; the parent's owner-scoped anchored editing keeps its hash-store
-schema.
+input-surface marker (`src/core/input-surface.ts`, whose only reader was the
+roster and whose remaining wrapper had no observable effect) are deleted; the
+delivery core and the child-session executor live inside `src/subagents/` and
+leave with it. The pieces other features still use stay in place: the
+safe-write primitives and the confirmation coordinator keep their callers in
+anchored editing, display configuration writes, and SSH, and the parent's
+owner-scoped anchored editing keeps its hash-store schema.
 
-Anchored editing keeps its owner-scoped SQLite layout (store schema version 8)
-and its operation boundary unchanged. The owner partition remains the store's
-identity model, the parent keeps the `parent` owner, and the startup missing
-file prune continues to clean stale records across every owner partition, so a
-store left by an earlier session opens without quarantine, migration, or a
-fresh read. Only the child compositions and the child-partition reconciliation
-are removed. The read-prune now lives with the parent read transform that
-calls it, and the `requireServed` and explicit-owner options stay available on
-the replace definition they still describe.
+Anchored editing keeps its owner-scoped SQLite layout (store schema version 8),
+its strict schema validation, and its operation boundary unchanged. The owner
+partition remains the store's identity model, and the parent keeps the
+`parent` owner. An existing store opens without quarantine, migration, or a
+fresh read because its version-8 layout and strict shape validation are
+unchanged, while the startup `pruneMissingForAllOwners` pass still removes
+records for files that no longer exist across every owner partition, dropping
+rows for missing files rather than resetting the store. Only the child
+compositions and the child-partition reconciliation are removed. The
+read-prune now lives with the parent read transform that calls it, and the
+`requireServed` and explicit-owner options stay available on the replace
+definition they still describe.
 
 User-owned data remains untouched: existing `~/.pi/agent/subagents/` and
 `.pi/subagents/` definition directories, subagent history and run artifacts

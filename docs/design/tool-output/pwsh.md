@@ -1,6 +1,6 @@
 # `pwsh`
 
-**Family:** execution · **Scope:** parent and child, registered on Windows
+**Family:** execution · **Scope:** parent only, registered on Windows
 only · **Owner:** `src/shell/tools/pwsh.ts`, rendered by
 `src/display/execution-adapters.ts`
 

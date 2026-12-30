@@ -4,6 +4,12 @@ status: accepted
 
 # Retire Shadow Minds
 
+> Note: the shared foundations this ADR kept in place for Subagents — the
+> strict YAML-subset reader, the reliable-delivery core, the child-session
+> executor seam, the package-path helpers, and the input-surface marker — were
+> removed by ADR-0019 when Subagents was retired. The Shadow Minds retirement
+> decision itself and the retained safe-write primitives remain in force.
+
 pi-square retires the Shadow Minds feature completely because its maintenance
 surface no longer justifies keeping an experimental, disabled-by-default
 second execution stack inside the extension. The feature spanned configuration,

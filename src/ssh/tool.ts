@@ -3,7 +3,6 @@ import type { AgentToolUpdateCallback, ExtensionContext, ToolDefinition } from "
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { ConfirmationCoordinator } from "../core/confirmation";
-import { withOwnedInputSurface } from "../core/input-surface";
 import {
   SSH_COMMAND_MAX_CHARS,
   SSH_INPUT_MAX_CHARS,
@@ -374,7 +373,7 @@ async function connectOperation({ params, manager, confirmations, approvedTarget
     if (!confirmationAvailable(ctx)) throw new SshError("CONFIRMATION_UNAVAILABLE", "Non-default SSH targets require interactive confirmation");
     const confirmed = await confirmations.run(signal, async (confirmationSignal) => {
       if (approvedTargets.has(approvalKey)) return true;
-      const approved = await withOwnedInputSurface(() => ctx.ui.confirm(
+      const approved = await ctx.ui.confirm(
         "Connect to alternate SSH target",
         [
           `Profile: ${projectTerminalOutput(profile.name, 4_000)}`,
@@ -385,7 +384,7 @@ async function connectOperation({ params, manager, confirmations, approvedTarget
           "This authorizes this exact configured endpoint for the current Pi session.",
         ].join("\n"),
         { signal: confirmationSignal },
-      ));
+      );
       if (approved) approvedTargets.add(approvalKey);
       return approved;
     });

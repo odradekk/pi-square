@@ -30,18 +30,6 @@ export function nativePromptMetadata(event: any, cwd: string): NativePromptMetad
   };
 }
 
-export function inheritedSystemCore(event: any): string | undefined {
-  const options = event?.systemPromptOptions ?? {};
-  const customPrompt = typeof options.customPrompt === "string" ? options.customPrompt : "";
-  if (!customPrompt.trim()) return undefined;
-  const appendSystemPrompt = typeof options.appendSystemPrompt === "string"
-    ? options.appendSystemPrompt
-    : "";
-  return appendSystemPrompt.trim()
-    ? `${customPrompt}\n\n${appendSystemPrompt}`
-    : customPrompt;
-}
-
 export function createPromptManagerSnapshot(
   input: PromptManagerSnapshotInput,
 ): PromptManagerSnapshot {

@@ -5,7 +5,6 @@ import jiti from "jiti";
 const load = jiti(import.meta.url, { moduleCache: false });
 const {
   createPromptManagerSnapshot,
-  inheritedSystemCore,
   nativePromptMetadata,
 } = await load("../src/prompt-manager/snapshot.ts");
 
@@ -34,7 +33,6 @@ assert.deepEqual(metadata, {
   skills: 1,
   cwd: "/project",
 });
-assert.equal(inheritedSystemCore(event), "CORE\n\nAPPEND");
 
 const nativeSystemPrompt = "NATIVE PREFIX\nwith Pi formatting\n";
 const snapshot = createPromptManagerSnapshot({

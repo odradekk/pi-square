@@ -1,6 +1,6 @@
 # `grep`
 
-**Family:** search · **Scope:** parent and child · **Owner:**
+**Family:** search · **Scope:** parent only · **Owner:**
 `src/display/builtins.ts` (Pi built-in, decorated by `decorateBuiltinDefinition`)
 
 **Status:** Implemented.

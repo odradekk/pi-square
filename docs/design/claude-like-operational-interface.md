@@ -282,7 +282,7 @@ Automated verification must cover:
 - all three templates and native-shell exceptions;
 - collapsed plus expanded information reachability;
 - sanitization, redaction, privacy, security-warning, and bounded-output guarantees;
-- public Adapter v1, child no-runtime behavior, ownership conflicts, session lifecycle, and unchanged model-facing results;
+- public Adapter v1, ownership conflicts, session lifecycle, and unchanged model-facing results;
 - production-decorated renderer paths rather than unreachable legacy renderers.
 
 Required project gates remain:

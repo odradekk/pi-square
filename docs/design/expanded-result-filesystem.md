@@ -1,7 +1,7 @@
 # Filesystem Expanded Results
 
 Scope: `read`, `ls`, `edit`, `write`, `find`
-Parent tools: all six. Child-capable: all six.
+Parent tools: all six.
 Primary family contract: paths first, authoritative content second, projected state always labeled.
 
 ## Shared filesystem grammar

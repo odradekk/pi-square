@@ -1,6 +1,6 @@
 # `write`
 
-**Family:** filesystem · **Scope:** parent and child · **Owner:**
+**Family:** filesystem · **Scope:** parent only · **Owner:**
 `src/display/builtins.ts` (Pi built-in, decorated by `decorateBuiltinDefinition`;
 projected call preview in `src/display/file-preview.ts`)
 

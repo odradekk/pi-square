@@ -1,6 +1,6 @@
 # `find`
 
-**Family:** filesystem · **Scope:** parent and child · **Owner:**
+**Family:** filesystem · **Scope:** parent only · **Owner:**
 `src/display/builtins.ts` (Pi built-in, decorated by `decorateBuiltinDefinition`)
 
 **Status:** Implemented.
