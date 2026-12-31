@@ -63,8 +63,7 @@ try {
   const extensionTools = allToolNames.filter((name) => expectedTools.includes(name));
   assert.deepEqual(extensionTools, expectedTools);
   assert.ok(!allToolNames.includes("ask_user"));
-  assert.ok(!allToolNames.includes("pwsh"), "pwsh must not be registered off Windows");
-  assert.ok(allToolNames.includes("bash"), "bash must remain registered off Windows");
+  assert.ok(allToolNames.includes("bash"), "bash must remain registered");
   assert.ok(allToolNames.includes("read"), "Pi native read must remain registered");
   assert.ok(allToolNames.includes("edit"), "Pi native edit must remain registered");
   assert.ok(allToolNames.includes("write"), "Pi native write must remain registered");

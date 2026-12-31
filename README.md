@@ -8,7 +8,7 @@
 
 # pi-square
 
-`pi-square` is a unified extension package for Pi. It provides interactive questions, a session todo list, Jina web search, image search, and web fetch, Context7 library documentation tools, notification sounds, and Windows PowerShell execution.
+`pi-square` is a unified extension package for Pi. It provides interactive questions, a session todo list, Jina web search, image search, and web fetch, Context7 library documentation tools, and notification sounds.
 
 ## Installation
 
@@ -26,8 +26,8 @@ Use `-l` to install it for only the current project. The package requires Pi 0.8
 - Node.js 24
 - One extension entry point: `src/index.ts`
 - Pi-native `SYSTEM.md`, `APPEND_SYSTEM.md`, and `AGENTS.md` discovery; pi-square does not replace the system prompt
-- Seven platform-neutral extension tools (`ask`, `todo`, `web_search`, `web_image_search`, `web_fetch`, `library_search`, and `library_docs`) plus Windows `pwsh`; no commands, shortcuts, or custom message renderers, and every extension tool stays renderer-free
-- Pi's built-in `read`, `write`, `ls`, `edit`, and non-Windows `bash` definitions stay Pi-owned and are never re-registered
+- Seven platform-neutral extension tools (`ask`, `todo`, `web_search`, `web_image_search`, `web_fetch`, `library_search`, and `library_docs`); no commands, shortcuts, or custom message renderers, and every extension tool stays renderer-free
+- Pi's built-in `read`, `write`, `ls`, `edit`, and `bash` definitions stay Pi-owned and are never re-registered on any platform
 
 ## Interactive questions
 
@@ -46,12 +46,6 @@ Model-facing results are self-contained JSON v1 snapshots. The input contract ac
 pi-square ships no text-search or file-discovery tool and no vendored search binary: the `rg` and `fd` tools and their wrapper tools were retired in 11.0. Pi's own built-in `grep` and `find` tools are not registered or configured by pi-square. Their availability is controlled by Pi itself — for example through `defaultTools` in Pi settings or `--exclude-tools` on the Pi command line — and pi-square does not hardcode a policy that disables them.
 
 When Pi enables them, Pi resolves the `rg` and `fd` executables itself: it uses its own tools directory, then `PATH`, and otherwise downloads the current release from GitHub on first use. Search is therefore unavailable in an environment that has neither executable and no network access to GitHub, including a session started with `PI_OFFLINE=1`, a restricted corporate proxy, and Android/Termux, where Pi never downloads. Install ripgrep and fd through the platform package manager in such an environment.
-
-## Platform shell tools
-
-Model-callable shell tools are platform-exclusive. Linux, macOS, and other non-Windows hosts expose Pi's native `bash` tool, which pi-square does not re-register, and do not register `pwsh`. Windows exposes `pwsh`, removes `bash` from the active tool set, and blocks later `bash` calls even if it is manually re-enabled. PowerShell 7 is preferred, with Windows PowerShell 5.1 as the fallback. If neither runtime is available, Windows fails closed with a startup diagnostic and a structured unavailable result instead of enabling bash. This policy applies to the session; Pi's user-invoked `!command` Bash Mode remains unchanged.
-
-`pwsh` streams output snapshots at approximately 100 ms intervals. Model-facing stdout and stderr are merged in arrival order and limited to the last 2,000 lines or 50 KiB. When that limit is exceeded, the complete merged output is written to a private temporary log and the result reports its path. Successful output no longer includes the old `-- pwsh flavor=...` footer; nonzero exits, timeouts, and cancellation append bash-style status text, with structured metadata retained in `details`.
 
 ## Web and library documentation tools
 
@@ -86,9 +80,9 @@ Image downloads in `web_image_search` and `web_fetch` screenshot modes are anony
 
 ## Upgrading from earlier releases
 
-Earlier major releases removed the package-provided themes, the shared TUI display layer, the `/display` manager, the banner and operational footer, Prompt Manager, and the todo widget. If your `settings.json` selects `pi-square-theme-dark` or `pi-square-theme-light`, select a Pi built-in theme instead; Pi silently falls back to its built-in theme when an unknown theme name is configured.
+Earlier major releases removed the package-provided themes, the shared TUI display layer, the `/display` manager, the banner and operational footer, Prompt Manager, and the todo widget, and later removed hash-anchored editing, the `replace` and `insert` tools, the anchored `read` and `write` overrides, and the configuration loader. If your `settings.json` selects `pi-square-theme-dark` or `pi-square-theme-light`, select a Pi built-in theme instead; Pi silently falls back to its built-in theme when an unknown theme name is configured. Pi's native `read`, `write`, `edit`, and `ls` tools are used unchanged, pi-square declares no runtime dependencies, and it no longer reads `config/pi-square.json` or `.pi/config/pi-square.json`. An existing `pi-square.json` is silently ignored and is never modified or deleted; you can delete it, the former session anchor-store directories at `<sessionDir>/anchored-edit/` (for example `~/.pi/agent/sessions/<workspace>/anchored-edit/`), and the temporary `pi-square-anchored-edit/` directory under your OS temp directory at any time.
 
-This major release removes hash-anchored editing, the `replace` and `insert` tools, the anchored `read` and `write` overrides, and the configuration loader. Pi's native `read`, `write`, `edit`, and `ls` tools are used unchanged, and pi-square declares no runtime dependencies. pi-square no longer reads `config/pi-square.json` or `.pi/config/pi-square.json`; an existing file is silently ignored and is never modified or deleted. You can delete `pi-square.json`, the former session anchor-store directories at `<sessionDir>/anchored-edit/` (for example `~/.pi/agent/sessions/<workspace>/anchored-edit/`), and the temporary `pi-square-anchored-edit/` directory under your OS temp directory at any time.
+This major release removes the Windows `pwsh` tool and pi-square's platform shell guards. Shell tools now belong to Pi on every platform: pi-square registers no shell tool, leaves `bash` in the active tool set on Windows, and blocks no shell calls. On Windows, Pi's own `bash` tool and Pi configuration such as `defaultTools` decide which shell is available.
 
 ## Development
 

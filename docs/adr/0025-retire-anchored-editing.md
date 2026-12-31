@@ -2,6 +2,10 @@
 status: accepted
 ---
 
+> Note: [ADR-0026](0026-retire-pwsh.md) retires the `pwsh` tool and
+> `src/shell/`, so this record's `pwsh` reference is historical; shell tools
+> belong to Pi on every platform. The rest of this record remains in force.
+
 # Retire anchored editing, its orphaned helpers, and the empty configuration loader
 
 pi-square retires its hash-anchored editing feature completely. The feature had

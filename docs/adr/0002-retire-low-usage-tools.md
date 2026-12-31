@@ -2,6 +2,10 @@
 status: accepted
 ---
 
+> Note: [ADR-0026](0026-retire-pwsh.md) retires the `pwsh` tool and
+> `src/shell/`, so this record's `pwsh` reference is historical; shell tools
+> belong to Pi on every platform. The rest of this record remains in force.
+
 # Retire low-usage tools
 
 In the 7.0 release, pi-square will retire the `sg`, `scheme`, and `time` tools. Each was used rarely, and a breaking release is the right moment to remove them rather than carry their cost further.
