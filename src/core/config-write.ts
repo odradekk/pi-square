@@ -232,7 +232,7 @@ export async function readDisplayConfigSnapshot(
   }
 
   // Validate the complete config layer with the canonical display substituted
-  // so that non-display parts (version, footer, banner, ssh) are still checked.
+  // so that non-display parts (version, footer, banner) are still checked.
   const validatedRoot = { ...root, display: migrationResult.display };
   const validationError = validateConfigLayer(validatedRoot, scope);
   if (validationError) {

@@ -75,7 +75,6 @@ const expectedTools = [
   "bash", "pwsh",
   // pi-square remote
   "web_search", "web_image_search", "web_fetch", "library_search", "library_docs",
-  "ssh",
   // pi-square workflow
   "todo", "ask",
 ];

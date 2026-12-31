@@ -8,6 +8,11 @@ status: accepted
 > family together with pi-square's `grep` and `find` display overrides, so the
 > five-family count recorded below is four families. The Subagents retirement
 > decision and the rest of this record remain in force.
+>
+> Note: [ADR-0022](0022-retire-ssh.md) supersedes this record's retention
+> statement for the confirmation coordinator: when SSH was retired, the
+> coordinator had no remaining production caller and was removed with it.
+> The rest of this record remains in force.
 
 pi-square retires the Subagents feature completely because its maintenance
 surface no longer justifies keeping a persistent delegated-execution stack and

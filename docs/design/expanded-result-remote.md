@@ -1,7 +1,7 @@
 # Remote Expanded Results
 
-Scope: `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`, `ssh`
-Parent tools: all six.
+Scope: `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`
+Parent tools: all five.
 Primary family contract: remote identity and provenance first, bounded remote content second, failures and retries explicit.
 
 ## Shared remote grammar
@@ -11,7 +11,7 @@ Expanded remote results use this order:
 1. Error, auth, cancellation, or incomplete state.
 2. Request identity and safe query metadata.
 3. Result summary, rate/truncation/redirect/retry state.
-4. Grouped remote records, page content, repository content, or terminal output.
+4. Grouped remote records, page content, or repository content.
 5. Bounded provider diagnostics.
 
 No API key, PAT, bearer token, or auth header is rendered. URL display neutralizes unsafe schemes and preserves only validated HTTP(S) links.
@@ -101,26 +101,8 @@ Rules:
 - Provider token counts are not trusted as the only bound; local serialized budgets remain authoritative.
 - `202 pending` is a partial state, not a success result.
 
-## ssh
-
-Expanded sections:
-
-- `ERROR` for unavailable profile/target, host-key mismatch, auth, transport, channel, or session failures.
-- `OPERATION`: operation, profile, target, label, session, cursor/wait metadata, and command identity.
-- `CONNECTION`: fingerprint verification, authentication method, limits, and connected/disconnected state.
-- `OUTPUT`: bounded latest-visible terminal output for command/read operations.
-- `SESSIONS`: bounded session records for list.
-- `SECURITY`: endpoint confirmation, secret-input use, and cursor expiry/truncation notices.
-
-Rules:
-
-- Host fingerprint and auth details show method/state, never key material, passphrases, passwords, or masked input.
-- Terminal output applies the existing raw-cursor accounting and latest-visible projection; this is not full-screen emulation.
-- Connected sessions run commands without per-command confirmation; alternate endpoint confirmation remains once per parent session.
-
 ## Remote regression cases
 
 - Provider error text strips controls and redacts current and previous keys.
 - Unsafe URLs never become clickable.
-- SSH command output retains latest visible state after carriage-return progress updates.
 - All expanded results remain bounded at 39/40/63/64/80/99/100/120 columns.

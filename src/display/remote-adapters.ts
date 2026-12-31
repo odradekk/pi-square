@@ -11,20 +11,6 @@ import {
 } from "./adapter-utils";
 import type { DisplayRecordItem, DisplaySection, DisplayTone } from "./types";
 
-/**
- * The SSH tool serializes its result as a JSON body where `body.output`
- * carries the projected terminal text. Extract that field so the display
- * shows clean terminal output rather than raw JSON.
- */
-function sshOutputText(text: string): string {
-  try {
-    const body = JSON.parse(text);
-    return typeof body?.output === "string" ? body.output : text;
-  } catch {
-    return text;
-  }
-}
-
 // ── Web tool helpers ──────────────────────────────────────────────
 
 const WEB_TOOLS = new Set(["web_search", "web_image_search", "web_fetch", "library_search", "library_docs"]);
@@ -553,259 +539,6 @@ function webDescribeResult(
   });
 }
 
-// ── SSH tool helpers ──────────────────────────────────────────────
-
-/** SSH describeCall target: operation-specific, never the session ID. */
-function sshCallTarget(source: UnknownRecord): string | undefined {
-  const op = stringOf(source.operation);
-  if (!op || op === "list") return undefined;
-  if (op === "connect") {
-    const profile = stringOf(source.profile);
-    const target = stringOf(source.target);
-    return target ? `${profile ?? "?"}/${target}` : (profile ?? undefined);
-  }
-  if (op === "command") return stringOf(source.command);
-  return undefined;
-}
-
-/** SSH describeResult target: uses session details for profile label. */
-function sshResultTarget(args: UnknownRecord, details: UnknownRecord): string | undefined {
-  const op = stringOf(args.operation) ?? stringOf(details.operation);
-  const session = asRecord(details.session);
-  const label = stringOf(session.label) ?? stringOf(session.profile);
-  if (op === "connect") {
-    const profile = stringOf(args.profile);
-    const target = stringOf(args.target);
-    return target ? `${profile ?? "?"}/${target}` : (profile ?? undefined);
-  }
-  if (op === "command") {
-    const cmd = stringOf(args.command);
-    return label ? (cmd ? `${label}  ${cmd}` : label) : cmd;
-  }
-  if (op === "read" || op === "input" || op === "interrupt" || op === "secret_input") {
-    return label ? `${label} ${op.replace("_", " ")}` : undefined;
-  }
-  if (op === "close") {
-    return label ? `close ${label}` : undefined;
-  }
-  return undefined;
-}
-
-/** Strip bare exit statements from SSH terminal output. */
-function sshCleanOutput(text: string): string {
-  return text
-    .replace(/^\s*exit\s*\d*\s*$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-/** SSH profile record items for list operation. */
-function sshProfileRecords(details: UnknownRecord): DisplayRecordItem[] {
-  return asArray(details.profiles).map((value) => {
-    const profile = asRecord(value);
-    const name = stringOf(profile.name) ?? "?";
-    const defaultTarget = stringOf(profile.defaultTarget) ?? "?";
-    const targets = asArray(profile.targets).map((tv) => {
-      const t = asRecord(tv);
-      return `${stringOf(t.name) ?? "?"}: ${stringOf(t.endpoint) ?? "?"}`;
-    }).join(", ");
-    return {
-      title: name,
-      body: `${defaultTarget}${targets ? ` \u00b7 ${targets}` : ""}`,
-      bodyTone: "muted" as DisplayTone,
-    };
-  });
-}
-
-/** SSH session record items for list operation. */
-function sshSessionRecords(details: UnknownRecord): DisplayRecordItem[] {
-  return asArray(details.sessions).map((value) => {
-    const session = asRecord(value);
-    const label = stringOf(session.label) ?? stringOf(session.id) ?? "?";
-    const profileTarget = `${stringOf(session.profile) ?? "?"}/${stringOf(session.target) ?? "?"}`;
-    const state = stringOf(session.state) ?? "?";
-    const lastActivity = typeof session.lastActivityAt === "number"
-      ? formatRelativeAge(new Date(session.lastActivityAt).toISOString())
-      : undefined;
-    const parts = [profileTarget, state];
-    if (lastActivity && lastActivity !== "unknown") parts.push(`idle ${lastActivity}`);
-    return {
-      title: label,
-      body: parts.join(" \u00b7 "),
-      bodyTone: "muted" as DisplayTone,
-    };
-  });
-}
-
-/**
- * SSH tool result description: never renders raw JSON. Parses the JSON
- * body, extracts terminal output, and renders operation-specific content.
- */
-function sshDescribeResult(
-  _name: string,
-  description: ReturnType<InternalToolDisplayAdapter<any, unknown, unknown>["describeResult"]>,
-  _result: unknown,
-  options: { expanded: boolean; isPartial: boolean },
-  _context: { args: unknown; cwd: string },
-  args: UnknownRecord,
-  details: UnknownRecord,
-  text: string,
-  isError: boolean,
-): ReturnType<InternalToolDisplayAdapter<any, unknown, unknown>["describeResult"]> {
-  const expanded = options.expanded;
-  const op = stringOf(args.operation) ?? stringOf(details.operation) ?? "list";
-  const status = stringOf(details.status)?.toLowerCase();
-  const target = sshResultTarget(args, details);
-
-  // ── Declined ───────────────────────────────────────────────────
-  if (status === "declined") {
-    const message = stringOf(details.message) ?? "Operation declined";
-    return baseDescription(description, {
-      metadata: [], sections: [], preview: undefined, rows: [],
-      lifecycle: "aborted",
-      summary: message,
-      ...(target ? { target } : {}),
-      error: undefined, errorRaw: undefined, truncated: undefined,
-    });
-  }
-
-  // ── Aborted ────────────────────────────────────────────────────
-  if (status === "aborted" || (isError && status === "aborted")) {
-    const message = stringOf(details.message) ?? "Operation was cancelled";
-    return baseDescription(description, {
-      metadata: [], sections: [], preview: undefined, rows: [],
-      lifecycle: "aborted",
-      error: message,
-      ...(target ? { target } : {}),
-      summary: undefined, truncated: undefined,
-    });
-  }
-
-  // ── Error ──────────────────────────────────────────────────────
-  if (isError || status === "error") {
-    const message = stringOf(details.message) ?? "SSH operation failed";
-    const errorRaw = text && text !== message ? text : undefined;
-    return baseDescription(description, {
-      metadata: [], sections: [], preview: undefined, rows: [],
-      error: message,
-      ...(errorRaw ? { errorRaw } : {}),
-      ...(target ? { target } : {}),
-      summary: undefined, truncated: undefined,
-    });
-  }
-
-  // ══ list ═══════════════════════════════════════════════════════
-  if (op === "list") {
-    const profiles = sshProfileRecords(details);
-    const sessions = sshSessionRecords(details);
-    const profileCount = asArray(details.profiles).length;
-    const sessionCount = asArray(details.sessions).length;
-    const profileSection = profiles.length > 0
-      ? { title: "Profiles", blocks: [{ kind: "records" as const, items: profiles }], compact: true }
-      : undefined;
-    const sessionSection = sessions.length > 0
-      ? { title: "Sessions", blocks: [{ kind: "records" as const, items: sessions }], compact: true }
-      : undefined;
-    const summary = `${plural(profileCount, "profile")} \u00b7 ${plural(sessionCount, "session")}`;
-    return baseDescription(description, {
-      metadata: [],
-      sections: [...(profileSection ? [profileSection] : []), ...(sessionSection ? [sessionSection] : [])],
-      preview: undefined, rows: [],
-      summary,
-      error: undefined, errorRaw: undefined, truncated: undefined,
-    });
-  }
-
-  // ══ command ════════════════════════════════════════════════════
-  if (op === "command") {
-    const outputText = sshCleanOutput(sshOutputText(text));
-    const exitCode = typeof details.exitCode === "number" ? details.exitCode : undefined;
-    const isRunning = status === "running";
-    const outputLines = outputText ? outputText.split("\n").length : 0;
-
-    const summaryParts: string[] = [];
-    if (isRunning) {
-      summaryParts.push("running");
-    } else if (exitCode !== undefined) {
-      summaryParts.push(`exit ${exitCode}`);
-    }
-    summaryParts.push(plural(outputLines, "line"));
-    const summary = summaryParts.join(" \u00b7 ");
-
-    const outputSection = outputText
-      ? { title: "Output", blocks: [{ kind: "code" as const, text: outputText, lineNumbers: false }], compact: false }
-      : undefined;
-
-    return baseDescription(description, {
-      metadata: [],
-      ...(expanded
-        ? { sections: outputSection ? [outputSection] : [], rows: [], preview: undefined }
-        : outputText
-          ? { sections: [], rows: [], preview: { text: outputText, tailOnly: true } }
-          : { sections: [], rows: [] }
-      ),
-      ...(target ? { target } : {}),
-      summary,
-      error: undefined, errorRaw: undefined, truncated: undefined,
-    });
-  }
-
-  // ══ connect ════════════════════════════════════════════════════
-  if (op === "connect") {
-    const session = asRecord(details.session);
-    const endpoint = stringOf(session.endpoint);
-    const label = stringOf(session.label);
-    const parts: string[] = [];
-    if (endpoint) parts.push(`Connected as ${endpoint}`);
-    if (label) parts.push(`label ${label}`);
-    const summary = parts.length > 0 ? parts.join(" \u00b7 ") : "Connected";
-    return baseDescription(description, {
-      metadata: [], sections: [], preview: undefined, rows: [],
-      ...(target ? { target } : {}),
-      summary,
-      error: undefined, errorRaw: undefined, truncated: undefined,
-    });
-  }
-
-  // ══ read ═══════════════════════════════════════════════════════
-  if (op === "read") {
-    const outputText = sshCleanOutput(sshOutputText(text));
-    const outputLines = outputText ? outputText.split("\n").length : 0;
-    const summary = outputLines === 0 ? "No new output" : plural(outputLines, "line");
-    const outputSection = outputText
-      ? { title: "Output", blocks: [{ kind: "code" as const, text: outputText, lineNumbers: false }], compact: false }
-      : undefined;
-    return baseDescription(description, {
-      metadata: [],
-      ...(expanded
-        ? { sections: outputSection ? [outputSection] : [], rows: [], preview: undefined }
-        : outputText
-          ? { sections: [], rows: [], preview: { text: outputText, tailOnly: true } }
-          : { sections: [], rows: [] }
-      ),
-      ...(target ? { target } : {}),
-      summary,
-      error: undefined, errorRaw: undefined, truncated: undefined,
-    });
-  }
-
-  // ══ input / secret_input / interrupt / close ═══════════════════
-  let summary: string;
-  switch (op) {
-    case "input": summary = "Input sent"; break;
-    case "secret_input": summary = "Secret input sent"; break;
-    case "interrupt": summary = "Interrupt sent"; break;
-    case "close": summary = "Session closed"; break;
-    default: summary = stringOf(details.message) ?? "Done"; break;
-  }
-  return baseDescription(description, {
-    metadata: [], sections: [], preview: undefined, rows: [],
-    ...(target ? { target } : {}),
-    summary,
-    error: undefined, errorRaw: undefined, truncated: undefined,
-  });
-}
-
 export function createRemoteAdapter(
   name: string,
   base: InternalToolDisplayAdapter<any, unknown, unknown>,
@@ -814,27 +547,11 @@ export function createRemoteAdapter(
     ...base,
     describeCall(args, context) {
       const description = base.describeCall(args, context);
-      const source = asRecord(args);
-      const needsInput = name === "ssh" && source.operation === "secret_input";
-      const inputQualifier = needsInput ? { qualifiers: ["needs-input"] as const } : {};
-
       // Web tools carry no key=value metadata.
       if (WEB_TOOLS.has(name)) {
         return baseDescription(description, {
           metadata: [],
           sections: [],
-          ...inputQualifier,
-        });
-      }
-
-      // SSH tool: no metadata, operation-specific target.
-      if (name === "ssh") {
-        const sshTgt = sshCallTarget(source);
-        return baseDescription(description, {
-          metadata: [],
-          sections: [],
-          ...(sshTgt ? { target: sshTgt } : {}),
-          ...(needsInput ? { qualifiers: ["needs-input"] as const } : {}),
         });
       }
 
@@ -853,11 +570,6 @@ export function createRemoteAdapter(
       // ── Web tools: two-row record layout ──────────────────────
       if (WEB_TOOLS.has(name)) {
         return webDescribeResult(name, description, result, options, context, args, details, text, isError);
-      }
-
-      // ── SSH tool: JSON-parsed terminal output ─────────────────
-      if (name === "ssh") {
-        return sshDescribeResult(name, description, result, options, context, args, details, text, isError);
       }
 
       return description;

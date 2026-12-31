@@ -1,16 +1,8 @@
 # Third-Party Notices
 
-This extension vendors a hash-anchored editing implementation and exact SSH and related native runtime dependencies. It vendors no prebuilt executables and ships no text-search or file-discovery tool or display override: the retired `rg` and `fd` binaries were removed in 11.0, and Pi's built-in `grep` and `find` tools remain Pi-owned.
+This extension vendors a hash-anchored editing implementation and ships no prebuilt executable, no native addon, and no text-search or file-discovery tool or display override: the retired `rg` and `fd` binaries were removed in 11.0, and Pi's built-in `grep` and `find` tools remain Pi-owned.
 
 ## Included Software
-
-### ssh2
-- Upstream: https://github.com/mscdex/ssh2
-- License: MIT
-- Version: `1.17.0`, installed as an exact npm dependency. The upstream package is CommonJS and declares Node.js `>=10.16.0`; pi-square uses an explicit ESM-to-CommonJS bridge and validates the client on Node.js 24 with an in-process SSH server.
-- Runtime dependencies are `asn1` `0.2.6` (MIT), `safer-buffer` `2.1.2` (MIT), `bcrypt-pbkdf` `1.0.2` (BSD-3-Clause), and `tweetnacl` `0.14.5` (Unlicense).
-- Upstream optionally installs `cpu-features` `0.0.10` (MIT), with `buildcheck` `0.0.7` and `nan` `2.28.0` (both MIT), to accelerate supported crypto paths. The addon is optional and ssh2 retains its portable JavaScript fallback when it is absent or cannot build.
-- pi-square uses only the SSH client, interactive shell/PTY, agent/private-key authentication, keepalive, host-verification, signal, and channel stream APIs. It does not expose ssh2's server, SFTP, forwarding, agent-forwarding, password, keyboard-interactive, proxy, or connection-hopping capabilities.
 
 ### hash-anchored editing (`src/anchored-edit/`)
 - Upstream: https://github.com/YuGiMob/pi-hashline-edit-pro
@@ -34,12 +26,7 @@ This extension vendors a hash-anchored editing implementation and exact SSH and 
 - License: MIT
 - Version: `1.1.0`, installed as an exact npm dependency. WebAssembly xxHash used to derive the stable per-line hash anchors.
 
-## libc Boundary
-
-- ssh2 is portable JavaScript. Its optional `cpu-features` accelerator is a Node native addon compiled only when the local build environment supports it; failure or absence does not remove SSH functionality.
-
 ## Notes
 
 - This package ships no vendored executable and no text-search or file-discovery tool or display override. Pi's own built-in `grep` and `find` tools, when enabled by the user through Pi configuration, resolve their own ripgrep and fd executables from Pi's tools directory, `PATH`, or a GitHub release download, outside this package's control.
-- ssh2 and its transitive packages are installed by npm with lockfile integrity metadata. The SSH wrapper always supplies a pinned-fingerprint `hostVerifier`, disables agent forwarding, keeps remote output in bounded memory, and creates no SSH cache, log, socket, or artifact.
 - The hash-anchored editing module's `diff`, `file-type`, and `xxhash-wasm` dependencies are portable JavaScript/WASM installed by npm with lockfile integrity metadata. The retained dormant vendor entry is unregistered. Enabled pi-square anchored editing stores its SQLite snapshot and served-hash records under the initiating session's directory at `<sessionDir>/anchored-edit/hash-store.sqlite` (workspace-keyed temp fallback for non-persisted sessions), partitioned by owner; the undo-free, owner-aware schema contains no revert history, and Git ignores these files.

@@ -54,7 +54,6 @@ for (const [name, args, expected] of [
   ["web_search", { queries: ["retention"], limit: 5 }, /retention/],
   ["bash", { command: "printf 'hello'", timeout: 10 }, /printf 'hello'/],
   ["pwsh", { command: "Get-ChildItem", timeoutMs: 1000 }, /Get-ChildItem/],
-  ["ssh", { operation: "secret_input", session: "session-1", prompt: "credential", data: "never-show" }, /secret_input/],
 ]) {
   const original = definition(name);
   const decorated = decorateInternalTool(original, () => runtime);
@@ -86,14 +85,13 @@ for (const [name, args, expected] of [
   // C4 revision: collapsed entries are exactly one row for every tool except
   // the mutation family. The outcome summary renders inline in that row;
   // payload output is visible only when expanded.
-  assert.match(collapsedText, /2 (matches|files|results|lines)|Secret input sent/, `${name} collapsed shows the inline summary`);
+  assert.match(collapsedText, /2 (matches|files|results|lines)/, `${name} collapsed shows the inline summary`);
   assert.doesNotMatch(collapsedText, /model output/, `${name} collapsed hides the payload`);
   const expanded = decorated.renderResult(result, { expanded: true, isPartial: false }, theme, context(args, { expanded: true }));
   const expandedText = expanded.render(80).join("\n");
-  if (name === "ssh" || name === "web_search") {
-    // The ssh call renders an expanded-only structured section and web tools
-    // render structured result records; a visible structured section takes
-    // priority over the flat text preview, so the raw "model output"
+  if (name === "web_search") {
+    // Web tools render structured result records; a visible structured section
+    // takes priority over the flat text preview, so the raw "model output"
     // fallback does not render here.
   } else {
     assert.match(expandedText, /model output/);

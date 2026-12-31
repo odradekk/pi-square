@@ -119,10 +119,10 @@ removes the majority of the individual defects that the tool documents list.
 | Pattern | Tools affected | Typical fix |
 |---|---|---|
 | Uppercase built-in titles and absolute paths | `read`, `ls`, `edit`, `write` | C1 and C2 |
-| Collapsed body dumps the model-facing payload | `read`, `write`, `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs`, `ssh` | C4 one-row collapsed entry; the payload moves to the expanded body |
+| Collapsed body dumps the model-facing payload | `read`, `write`, `web_search`, `web_image_search`, `web_fetch`, `library_search`, `library_docs` | C4 one-row collapsed entry; the payload moves to the expanded body |
 | Expanded body adds only a section that repeats the header | `read`, `ls`, `write`, and the whole remote family | Remove `QUERY`, `FILE`, `TARGET`, `DIRECTORY`, `REQUEST`, and `SUMMARY` |
 | Key-value metadata rows and coded fields | every family | State the same facts in the inline summary |
-| A failure body is rendered twice | `pwsh`, `ssh` | Render the error stream once |
+| A failure body is rendered twice | `pwsh` | Render the error stream once |
 | Raw platform or provider text as the failure message | every family | C6 one sentence, raw text in the expanded `ERROR` section |
 | Empty result presented as a fake list entry | `ls` | A muted state row and no section |
 | Truncation without the `truncated` badge | `read`, `write`, `bash` | C7 |
@@ -146,7 +146,6 @@ removes the majority of the individual defects that the tool documents list.
 | 12 | `web_fetch` | remote | [web-fetch.md](web-fetch.md) | Designed |
 | 13 | `library_search` | remote | [library-search.md](library-search.md) | Designed |
 | 14 | `library_docs` | remote | [library-docs.md](library-docs.md) | Designed |
-| 17 | `ssh` | remote | [ssh.md](ssh.md) | Designed (connected states need a real session) |
 | 18 | `todo` | workflow | [todo.md](todo.md) | Designed |
 | 19 | `ask` | workflow | [ask.md](ask.md) | Designed |
 | 20 | `time` | workflow | [time.md](time.md) | Designed |

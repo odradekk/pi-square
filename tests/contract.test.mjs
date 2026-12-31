@@ -60,7 +60,7 @@ try {
   register(pi);
 
   assert.deepEqual([...tools.keys()].sort(), [
-    "ask", "library_docs", "library_search", "ssh", "todo",
+    "ask", "library_docs", "library_search", "todo",
     "web_fetch", "web_image_search", "web_search",
   ]);
   for (const name of ["web_search", "web_image_search", "web_fetch", "library_search", "library_docs"]) {
@@ -81,13 +81,6 @@ try {
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.question?.maxLength, 500);
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passages?.minimum, 1);
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passage_size?.maximum, 500);
-  const sshTool = tools.get("ssh");
-  assert.equal(sshTool.parameters.type, "object");
-  assert.equal(sshTool.parameters.anyOf, undefined);
-  assert.deepEqual(sshTool.parameters.required, ["operation"]);
-  assert.deepEqual(sshTool.parameters.properties.operation.enum, [
-    "connect", "command", "read", "input", "secret_input", "interrupt", "close", "list",
-  ]);
   const askTool = tools.get("ask");
   assert.equal(typeof askTool?.renderCall, "function");
   assert.equal(typeof askTool?.renderResult, "function");
@@ -132,7 +125,7 @@ try {
   assert.equal(tools.get("anchored-edit"), undefined, "anchored editing must not register a second tool");
 
   for (const name of [
-    "ssh", "bash",
+    "bash",
     "read", "ls", "edit", "write",
     "web_search", "web_image_search", "web_fetch", "library_search", "library_docs",
     "ask", "todo",

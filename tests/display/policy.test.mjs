@@ -100,8 +100,8 @@ function policyFor(result, toolName) {
   assert.equal(read.policy.previewLines, 12);
   assert.equal(read.provenance.previewLines, "/agent/config/pi-square.json");
   // Other tools unaffected
-  const ssh = policyFor(result, "ssh");
-  assert.equal(ssh.provenance.previewLines, "default");
+  const todo = policyFor(result, "todo");
+  assert.equal(todo.provenance.previewLines, "default");
 }
 
 // ── Specificity within agent: tool > family > defaults ──────────────

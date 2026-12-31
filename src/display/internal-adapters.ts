@@ -10,7 +10,6 @@ import type { DisplayFamily, DisplayMetadataEntry, OperationalLifecycle, Operati
 const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   bash: ["command", "timeout"],
   pwsh: ["command", "cwd", "timeoutMs"],
-  ssh: ["operation", "profile", "target", "label", "session", "command", "prompt", "cursor", "waitMs", "newline"],
   web_search: ["queries", "sites", "language", "country", "limit", "no_cache", "kind", "recency"],
   web_image_search: ["query", "limit", "recency", "focus", "language", "country", "return_urls"],
   web_fetch: [
@@ -39,7 +38,7 @@ const ARG_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
 
 const TARGET_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   bash: ["command"], pwsh: ["command"],
-  ssh: ["operation"], web_search: ["queries"], web_image_search: ["query"], web_fetch: ["urls"], library_search: ["libraryName"],
+  web_search: ["queries"], web_image_search: ["query"], web_fetch: ["urls"], library_search: ["libraryName"],
   library_docs: ["libraryId"], replace: ["path"], insert: ["path"],
   ask: [], todo: ["action"],
 });
@@ -92,7 +91,6 @@ function metadataForArgs(name: string, args: unknown): DisplayMetadataEntry[] {
   const fields = ARG_FIELDS[name] ?? [];
   return fields.flatMap((key) => {
     if (!Object.hasOwn(source, key) || source[key] === undefined) return [];
-    if (name === "ssh" && key === "prompt") return [{ label: key, value: "secure input requested", tone: "warning" as const }];
     if ((name === "bash" || name === "pwsh") && key === "command") return [];
     if (name === "ask" && key === "questions") {
       return [{ label: "questions", value: String(Array.isArray(source[key]) ? source[key].length : 0) }];
@@ -257,7 +255,6 @@ export function decorateInternalTool<T extends ToolDefinition<any, any, any>>(
         || definition.name === "web_fetch"
         || definition.name === "library_search"
         || definition.name === "library_docs"
-        || definition.name === "ssh"
         ? createRemoteAdapter(definition.name, base)
         : definition.name === "ask"
           || definition.name === "todo"

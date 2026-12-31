@@ -29,21 +29,6 @@ try {
     footer: { mode: "native" },
     banner: { enabled: false },
     anchoredEditing: { enabled: true, autoRead: false },
-    ssh: {
-      maxSessions: 6,
-      profiles: [{
-        name: "ops",
-        defaultTarget: "primary",
-        targets: [{
-          name: "primary",
-          host: "ops.example.test",
-          username: "deploy",
-          fingerprints: ["SHA256:AAAAAAAAAAAAAAAAAAAAAA"],
-        }],
-        auth: { method: "agent" },
-        maxSessions: 2,
-      }],
-    },
   }));
   writeFileSync(join(projectDir, ".pi", "config", "pi-square.json"), JSON.stringify({
     version: 2,
@@ -62,25 +47,8 @@ try {
   assert.equal(loaded.config.banner.enabled, true);
   assert.equal(loaded.config.anchoredEditing.enabled, true);
   assert.equal(loaded.config.anchoredEditing.autoRead, false);
-  assert.equal(loaded.config.ssh.maxSessions, 6);
-  assert.equal(loaded.config.ssh.profiles.length, 1);
-  assert.equal(loaded.config.ssh.profiles[0].targets[0].port, 22);
-  assert.equal(loaded.config.ssh.profiles[0].idleTimeoutMinutes, 30);
-  assert.equal(Object.hasOwn(loaded.config.ssh.profiles[0], "confirmCommands"), false);
   assert.equal(loaded.diagnostics.length, 2, "both valid layers with footer.mode emit deprecation warnings");
   assert.ok(loaded.diagnostics.every((d) => /footer\.mode.*deprecated/.test(d.message)), "diagnostics must be footer.mode deprecation warnings");
-
-  writeFileSync(join(projectDir, ".pi", "config", "pi-square.json"), JSON.stringify({
-    version: 2,
-    footer: { mode: "enhanced" },
-    ssh: { profiles: [] },
-  }));
-  const projectSsh = loadConfig(projectDir);
-  assert.equal(projectSsh.config.banner.enabled, false, "a project layer containing SSH settings must be rejected atomically");
-  assert.equal(projectSsh.config.ssh.profiles[0].name, "ops");
-  assert.equal(projectSsh.diagnostics.length, 2, "agent footer.mode deprecation + project SSH rejection");
-  assert.ok(projectSsh.diagnostics.some((d) => /footer\.mode.*deprecated/.test(d.message)));
-  assert.ok(projectSsh.diagnostics.some((d) => /config ignored/.test(d.message)));
 
   writeFileSync(join(projectDir, ".pi", "config", "pi-square.json"), JSON.stringify({
     version: 2,
@@ -118,40 +86,6 @@ try {
   assert.equal(invalidMode.diagnostics.length, 2, "agent footer.mode deprecation + project invalid-mode rejection");
   assert.ok(invalidMode.diagnostics.some((d) => /footer\.mode.*deprecated/.test(d.message)));
   assert.ok(invalidMode.diagnostics.some((d) => /config ignored/.test(d.message)));
-
-  writeFileSync(join(agentDir, "config", "pi-square.json"), JSON.stringify({
-    version: 2,
-    ssh: {
-      profiles: [{
-        name: "legacy",
-        targets: [{ name: "one", host: "host", username: "user", fingerprints: ["SHA256:AAAAAAAAAAAAAAAAAAAAAA"] }],
-        auth: { method: "agent" },
-        confirmCommands: "always",
-      }],
-    },
-  }));
-  rmSync(join(projectDir, ".pi", "config", "pi-square.json"));
-  const legacyConfirmation = loadConfig(projectDir);
-  assert.equal(legacyConfirmation.config.ssh.profiles.length, 0);
-  assert.equal(legacyConfirmation.diagnostics.length, 1);
-  assert.match(legacyConfirmation.diagnostics[0].message, /\/ssh\/profiles\/0\/confirmCommands is no longer supported; remove confirmCommands/);
-
-  writeFileSync(join(agentDir, "config", "pi-square.json"), JSON.stringify({
-    version: 2,
-    ssh: {
-      maxSessions: 1,
-      profiles: [{
-        name: "bad",
-        targets: [{ name: "one", host: "host", username: "user", fingerprints: ["SHA256:AAAAAAAAAAAAAAAAAAAAAA"] }],
-        auth: { method: "privateKey" },
-        maxSessions: 2,
-      }],
-    },
-  }));
-  const semanticInvalid = loadConfig(projectDir);
-  assert.equal(semanticInvalid.config.ssh.profiles.length, 0);
-  assert.equal(semanticInvalid.diagnostics.length, 1);
-  assert.match(semanticInvalid.diagnostics[0].message, /privateKey auth requires privateKeyPath|maxSessions exceeds/);
 
   // ── Display config validation ──────────────────────────────────
 
@@ -241,7 +175,6 @@ try {
     writeFileSync(agentPath, JSON.stringify({
       version: 2,
       banner: { enabled: false },
-      ssh: { maxSessions: 4, profiles: [] },
       footer: { mode: "native" },
     }));
     const fp2 = await readConfigFingerprint(agentPath);
@@ -252,7 +185,6 @@ try {
     const written2 = JSON.parse(readFileSync(agentPath, "utf8"));
     assert.equal(written2.version, 2, "version preserved");
     assert.equal(written2.banner.enabled, false, "banner preserved");
-    assert.equal(written2.ssh.maxSessions, 4, "ssh preserved");
     assert.equal(written2.footer.mode, "native", "footer preserved");
     assert.equal(written2.display.motion, "off");
     assert.equal((await readDisplayConfigSnapshot("agent", {
@@ -323,7 +255,6 @@ try {
     assert.equal(projResult.path, projectPath);
     const projWritten = JSON.parse(readFileSync(projectPath, "utf8"));
     assert.equal(projWritten.display.motion, "reduced");
-    assert.ok(!projWritten.ssh, "project write must not create SSH");
 
     // Lock timeout with a live lock. Tests inject a zero-delay wait without changing retry count.
     writeFileSync(agentPath, JSON.stringify({ version: 2 }));

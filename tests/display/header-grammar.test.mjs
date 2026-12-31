@@ -103,7 +103,6 @@ const EXPECTED_TITLES = {
   web_fetch: "Web fetch",
   library_search: "Library search",
   library_docs: "Library docs",
-  ssh: "SSH",
   todo: "Tasks",
   ask: "Questions",
 };
