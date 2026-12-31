@@ -1,18 +1,25 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { sanitizeDisplayLine, truncateCodePoints } from "../../core/sanitize";
 import { fetchContext7Context, resolveContext7ApiKey } from "../clients/context7";
 import { isAbortError } from "../shared/errors";
 import {
+  CONTEXT7_KINDS,
+  CONTEXT7_LANGUAGE_MAX_LENGTH,
   CONTEXT7_LIBRARY_DOCS_MARKDOWN_CAP,
   CONTEXT7_LIBRARY_DOCS_DETAILS_CAP,
   CONTEXT7_LIBRARY_ID_PATTERN,
+  CONTEXT7_MODES,
+  CONTEXT7_VERSION_MAX_LENGTH,
   DEFAULT_LIBRARY_DOCS_MAX_TOKENS,
   MAX_LIBRARY_DOCS_MAX_TOKENS,
   MIN_LIBRARY_DOCS_MAX_TOKENS,
   type Context7Kind,
   type Context7Mode,
   type Context7Status,
+  type Context7VersionDetail,
   type LibraryDocsCodeItemDetail,
   type LibraryDocsCodeSnippetDetail,
   type LibraryDocsDetails,
@@ -38,6 +45,10 @@ function estimateTokens(text: string): number {
 
 function validUpstreamTokens(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function validRank(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
 }
 
 function cleanContent(text: string): string {
@@ -76,6 +87,113 @@ function codeFence(code: string): string {
 }
 
 const LIBRARY_ID_RE = new RegExp(CONTEXT7_LIBRARY_ID_PATTERN);
+const BASE_LIBRARY_ID_RE = /^\/[^/]+\/[^/@]+/;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+const VERSION_REJECT_RE = /[\s\u0000-\u001f\u007f-\u009f]/;
+const LIBRARY_ID_MAX_LENGTH = 500;
+const VERSION_FIELD_MAX_LENGTH = 120;
+const HEADER_BODY_RESERVE_CHARS = 260;
+const FALLBACK_DOCS_TEXT = "No documentation found for this query.";
+
+function baseLibraryId(libraryId: string): string {
+  const trimmed = libraryId.trim();
+  const match = BASE_LIBRARY_ID_RE.exec(trimmed);
+  return match ? match[0] : trimmed;
+}
+
+function validLibraryId(value: unknown): string | null {
+  if (!isString(value)) return null;
+  const candidate = value.trim();
+  if (!candidate || candidate.length > LIBRARY_ID_MAX_LENGTH || VERSION_REJECT_RE.test(candidate)) return null;
+  return LIBRARY_ID_RE.test(candidate) ? candidate : null;
+}
+
+function singleLineText(text: string): string {
+  return cleanContent(text).replace(/\s+/g, " ").trim();
+}
+
+function boundedVersionField(value: unknown): string | null {
+  if (!isString(value)) return null;
+  const singleLine = singleLineText(value);
+  if (!singleLine) return null;
+  return truncateCodePoints(singleLine, VERSION_FIELD_MAX_LENGTH);
+}
+
+function truncateToLength(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  if (maxLength <= 0) return "";
+  if (maxLength === 1) return "…";
+  let result = "";
+  for (const character of text) {
+    if (result.length + character.length > maxLength - 1) break;
+    result += character;
+  }
+  return `${result}…`;
+}
+
+function normalizeContextVersion(raw: unknown): Context7VersionDetail | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const detail: Context7VersionDetail = {};
+
+  if (isString(value.libraryId)) {
+    const libraryId = validLibraryId(value.libraryId);
+    if (libraryId) detail.libraryId = libraryId;
+  }
+  if (isString(value.requested)) {
+    const requested = boundedVersionField(value.requested);
+    if (requested) detail.requested = requested;
+  }
+  if (value.served === null) {
+    detail.served = null;
+  } else if (isString(value.served)) {
+    detail.served = boundedVersionField(value.served);
+  }
+  if (value.status === "verified" || value.status === "unverified") {
+    detail.status = value.status;
+  }
+  if (isString(value.currentVersion)) {
+    const currentVersion = boundedVersionField(value.currentVersion);
+    if (currentVersion) detail.currentVersion = currentVersion;
+  }
+  if (isString(value.noMatchIn)) {
+    const noMatchIn = boundedVersionField(value.noMatchIn);
+    if (noMatchIn) detail.noMatchIn = noMatchIn;
+  }
+
+  return Object.keys(detail).length > 0 ? detail : null;
+}
+
+function versionNote(version: Context7VersionDetail): string | null {
+  const requested = version.requested;
+  const status = version.status;
+  const served = version.served ? version.served : null;
+
+  if (version.noMatchIn) {
+    const contextParts: string[] = [];
+    if (requested) contextParts.push(`requested ${requested}`);
+    if (status) contextParts.push(status);
+    const prefix = contextParts.length ? `${contextParts.join(", ")}; ` : "";
+    return sanitizeDisplayLine(
+      `Version note: no match in ${version.noMatchIn}; serving ${served ?? "default docs"} (${prefix}may include APIs not in ${version.noMatchIn}).`,
+    );
+  }
+  if (status === "unverified" || (requested !== undefined && version.served === null)) {
+    const prefix = requested ? `requested ${requested} not indexed; ` : "";
+    const suffixParts: string[] = [];
+    if (status) suffixParts.push(status);
+    if (version.currentVersion) suffixParts.push(`current ${version.currentVersion}`);
+    const suffix = suffixParts.length ? ` (${suffixParts.join(", ")})` : "";
+    return sanitizeDisplayLine(
+      `Version note: ${prefix}falling back to ${served ?? "default docs"}${suffix}.`,
+    );
+  }
+  if (status === "verified" && served) {
+    const requestedPart = requested ? `requested ${requested}, ` : "";
+    return sanitizeDisplayLine(`Version: ${served} (${requestedPart}verified).`);
+  }
+  return null;
+}
 
 function normalizeCodeSnippet(raw: unknown): LibraryDocsCodeSnippetDetail | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -103,6 +221,8 @@ function normalizeCodeSnippet(raw: unknown): LibraryDocsCodeSnippetDetail | null
   const source = safeSource(value.codeId);
   if (source) detail.source = source;
   if (isString(value.pageTitle)) detail.pageTitle = inlineText(value.pageTitle);
+  const rank = validRank(value.rank);
+  if (rank !== undefined) detail.rank = rank;
   return detail;
 }
 
@@ -117,6 +237,8 @@ function normalizeInfoSnippet(raw: unknown): LibraryDocsInfoSnippetDetail | null
   const source = safeSource(value.pageId);
   if (source) detail.source = source;
   if (isString(value.breadcrumb)) detail.breadcrumb = inlineText(value.breadcrumb);
+  const rank = validRank(value.rank);
+  if (rank !== undefined) detail.rank = rank;
   return detail;
 }
 
@@ -147,9 +269,17 @@ interface SelectionUnit {
   kind: "rules" | "code" | "info";
   markdown: string;
   tokens: number;
+  rank?: number;
   detail?: LibraryDocsCodeSnippetDetail | LibraryDocsInfoSnippetDetail;
 }
 
+interface SelectionSource {
+  kind: "code" | "info";
+  raw: unknown;
+  detail: LibraryDocsCodeSnippetDetail | LibraryDocsInfoSnippetDetail;
+  rank?: number;
+  order: number;
+}
 
 // === Tool definition factory ===
 
@@ -158,27 +288,37 @@ export function createLibraryDocsToolDefinition() {
     name: "library_docs" as const,
     label: "Library docs",
     description:
-      "Retrieve documentation for a specific library via Context7 using an exact library ID. Provide the Context7 library ID (e.g. /facebook/react) and a query. Returns code snippets and documentation text filtered by kind and bounded by a token budget.",
-    promptSnippet: "Use library_docs to fetch library documentation by exact Context7 ID. Pair with library_search to discover the ID first.",
+      "Retrieve documentation for a specific library via Context7 using an exact library ID (e.g. /facebook/react, /vercel/next.js/v15 or /vercel/next.js@15). Provide a query focused on a single concept that contains no secrets or credentials. Optional version overrides a version suffix in libraryId; language is a soft ranking preference. Returns code snippets and documentation text filtered by kind and bounded by a token budget.",
+    promptSnippet: "Use library_docs to fetch library documentation by exact Context7 ID after library_search. Pass version for a specific library version and language for a soft preference.",
     parameters: Type.Object({
       libraryId: Type.String({
-        description: "Exact Context7 library ID (e.g. /facebook/react, /vercel/next.js@v15.1.8)",
+        description: "Exact Context7 library ID (e.g. /facebook/react, /vercel/next.js/v15.1.8, /vercel/next.js@v15.1.8)",
         minLength: 1,
         maxLength: 500,
         pattern: CONTEXT7_LIBRARY_ID_PATTERN,
       }),
-      query: Type.String({ description: "What you want to find in the docs (e.g. 'how to use useState')", minLength: 1, maxLength: 500 }),
+      query: Type.String({ description: "What you want to find in the docs, focused on a single concept and containing no secrets (e.g. 'how to use useState')", minLength: 1, maxLength: 500 }),
       mode: Type.Optional(
-        Type.Union(
-          [Type.Literal("quality"), Type.Literal("fast")],
-          { description: "quality (default) uses LLM reranking; fast returns vector-search results with lower latency" },
-        ),
+        StringEnum(CONTEXT7_MODES, {
+          description: "quality (default) uses LLM reranking; fast returns vector-search results with lower latency",
+        }),
       ),
       kind: Type.Optional(
-        Type.Union(
-          [Type.Literal("all"), Type.Literal("code"), Type.Literal("info")],
-          { description: "all (default), code, or info — controls which snippet kinds are returned" },
-        ),
+        StringEnum(CONTEXT7_KINDS, {
+          description: "all (default), code, or info — controls which snippet kinds are returned",
+        }),
+      ),
+      version: Type.Optional(
+        Type.String({
+          description: "Library version to use (e.g. '15', '15.4.3', '^15.4.3', 'v14.3.0'); omit for the latest; overrides a version suffix in libraryId",
+          maxLength: CONTEXT7_VERSION_MAX_LENGTH,
+        }),
+      ),
+      language: Type.Optional(
+        Type.String({
+          description: "Programming language soft preference for example ordering (e.g. 'TypeScript', 'Python'); does not filter language-neutral docs",
+          maxLength: CONTEXT7_LANGUAGE_MAX_LENGTH,
+        }),
       ),
       max_tokens: Type.Optional(
         Type.Integer({
@@ -195,9 +335,15 @@ export function createLibraryDocsToolDefinition() {
       const mode: Context7Mode = params.mode === "fast" ? "fast" : "quality";
       const kind: Context7Kind = params.kind === "code" || params.kind === "info" ? params.kind : "all";
       const maxTokens = clampInteger(params.max_tokens, DEFAULT_LIBRARY_DOCS_MAX_TOKENS, MIN_LIBRARY_DOCS_MAX_TOKENS, MAX_LIBRARY_DOCS_MAX_TOKENS);
+      const rawVersion = params.version === undefined || params.version === null ? null : String(params.version).trim();
+      const rawLanguage = params.language === undefined || params.language === null ? null : String(params.language).trim();
+      const requestedVersion = rawVersion ?? "";
+      const language = rawLanguage ?? "";
       const emptyCounts = (): LibraryDocsKindCounts => ({ received: 0, invalid: 0, eligible: 0, returned: 0, oversized: 0, omitted: 0 });
       const details = (status: Context7Status, extra: Partial<LibraryDocsDetails> = {}): LibraryDocsDetails => ({
         libraryId, finalLibraryId: libraryId, query, status, redirected: false, kind, mode, maxTokens,
+        ...(requestedVersion ? { requestedVersion } : {}),
+        ...(language ? { language } : {}),
         rules: null, rulesOmitted: false, codeSnippets: [], infoSnippets: [],
         codeCounts: emptyCounts(), infoCounts: emptyCounts(), estimatedTokens: 0, phase: "done",
         ...extra,
@@ -207,13 +353,18 @@ export function createLibraryDocsToolDefinition() {
         details: details("error", { error: message, ...extra }),
       });
 
-      if (!libraryId || libraryId.length > 500 || !LIBRARY_ID_RE.test(libraryId)) {
+      if (!libraryId || libraryId.length > LIBRARY_ID_MAX_LENGTH || VERSION_REJECT_RE.test(libraryId) || !LIBRARY_ID_RE.test(libraryId)) {
         return errorResult("Invalid libraryId", "libraryId must match the Context7 ID pattern (^/[^/]+/[^/]+([/@][^/]+)?$).");
       }
       if (!query || query.length > 500) return errorResult("Invalid query", "query must be a non-empty string of 1-500 characters.");
+      if (rawVersion !== null && (!rawVersion || rawVersion.length > CONTEXT7_VERSION_MAX_LENGTH || VERSION_REJECT_RE.test(rawVersion))) {
+        return errorResult("Invalid version", `version must be a non-empty string of 1-${CONTEXT7_VERSION_MAX_LENGTH} characters without whitespace or control characters.`);
+      }
+      if (rawLanguage !== null && (!rawLanguage || rawLanguage.length > CONTEXT7_LANGUAGE_MAX_LENGTH || CONTROL_RE.test(rawLanguage))) {
+        return errorResult("Invalid language", `language must be a non-empty string of 1-${CONTEXT7_LANGUAGE_MAX_LENGTH} characters without control characters.`);
+      }
 
       const apiKey = resolveContext7ApiKey();
-      if (!apiKey) return errorResult("Missing CONTEXT7_API_KEY", "Missing CONTEXT7_API_KEY. Set the environment variable or add a `context7` key to agent/auth.json.");
 
       onUpdate?.({
         content: [{ type: "text" as const, text: "Fetching documentation..." }],
@@ -222,27 +373,76 @@ export function createLibraryDocsToolDefinition() {
 
       let result;
       try {
-        result = await fetchContext7Context({ libraryId, query, fast: mode === "fast" }, apiKey, signal);
+        result = await fetchContext7Context({
+          libraryId,
+          query,
+          fast: mode === "fast",
+          ...(requestedVersion ? { version: requestedVersion } : {}),
+          ...(language ? { language } : {}),
+        }, apiKey, signal);
       } catch (error) {
         if (isAbortError(error)) throw error;
         return errorResult(inlineText(String(error)));
       }
 
-      const resultIdentity = { finalLibraryId: result.finalLibraryId, redirected: result.redirected };
-      if (result.status === "error") return errorResult(result.error ?? "Context7 docs request failed", result.error, resultIdentity);
+      const clientIdentity = { finalLibraryId: result.finalLibraryId, redirected: result.redirected };
+      if (result.status === "error") {
+        const errorVersion = result.errorData ? normalizeContextVersion(result.errorData.version) : null;
+        return errorResult(result.error ?? "Context7 docs request failed", result.error, {
+          ...clientIdentity,
+          ...(errorVersion ? { version: errorVersion } : {}),
+        });
+      }
       if (result.status === "pending") {
+        const pendingMessage = result.message ? ` ${result.message}` : "";
         return {
-          content: [{ type: "text" as const, text: `Documentation pending (library not finalized). Retry in ${result.retryAfter ?? 30}s.` }],
-          details: details("pending", { ...resultIdentity, retryAfter: result.retryAfter }),
+          content: [{ type: "text" as const, text: `Documentation pending (library not finalized). Retry in ${result.retryAfter ?? 30}s.${pendingMessage}` }],
+          details: details("pending", { ...clientIdentity, retryAfter: result.retryAfter }),
         };
       }
 
       if (!result.data || typeof result.data !== "object" || Array.isArray(result.data)) {
-        return errorResult("Invalid Context7 context response: expected an object", undefined, resultIdentity);
+        return errorResult("Invalid Context7 context response: expected an object", undefined, clientIdentity);
       }
       const data = result.data as Record<string, unknown>;
-      if (!Array.isArray(data.codeSnippets)) return errorResult("Invalid Context7 context response: codeSnippets must be an array", undefined, resultIdentity);
-      if (!Array.isArray(data.infoSnippets)) return errorResult("Invalid Context7 context response: infoSnippets must be an array", undefined, resultIdentity);
+
+      const versionDetail = normalizeContextVersion(data.version);
+      const requestLibraryId = result.finalLibraryId;
+      let finalLibraryId = requestLibraryId;
+      let redirected = result.redirected;
+      let moved = false;
+      const returnedLibraryId = validLibraryId(data.libraryId);
+      if (returnedLibraryId) {
+        const requestBase = baseLibraryId(requestLibraryId);
+        const responseBase = baseLibraryId(returnedLibraryId);
+        if (responseBase !== requestBase) {
+          moved = true;
+          redirected = true;
+          finalLibraryId = requestedVersion && returnedLibraryId === `${responseBase}@${requestedVersion}`
+            ? responseBase
+            : returnedLibraryId;
+        }
+      }
+      const resultIdentity = { finalLibraryId, redirected };
+      const detailExtras: Partial<LibraryDocsDetails> = {
+        ...resultIdentity,
+        ...(versionDetail ? { version: versionDetail } : {}),
+      };
+
+      const migrationLine = moved
+        ? sanitizeDisplayLine(`Context7 moved: ${requestLibraryId} -> ${finalLibraryId}. Use ${finalLibraryId} in later requests.`)
+        : null;
+      const versionLine = versionDetail ? versionNote(versionDetail) : null;
+      const rawHeaderText = [migrationLine, versionLine].filter((line): line is string => Boolean(line)).join("\n");
+      const headerCharBudget = Math.max(
+        0,
+        Math.min(CONTEXT7_LIBRARY_DOCS_MARKDOWN_CAP, maxTokens * 4) - HEADER_BODY_RESERVE_CHARS,
+      );
+      const headerText = truncateToLength(rawHeaderText, headerCharBudget);
+      const headerReserveChars = headerText ? headerText.length + 2 : 0;
+
+      if (!Array.isArray(data.codeSnippets)) return errorResult("Invalid Context7 context response: codeSnippets must be an array", undefined, detailExtras);
+      if (!Array.isArray(data.infoSnippets)) return errorResult("Invalid Context7 context response: infoSnippets must be an array", undefined, detailExtras);
 
       const includeCode = kind === "all" || kind === "code";
       const includeInfo = kind === "all" || kind === "info";
@@ -251,16 +451,37 @@ export function createLibraryDocsToolDefinition() {
       codeCounts.received = data.codeSnippets.length;
       infoCounts.received = data.infoSnippets.length;
 
-      for (const raw of data.codeSnippets) {
-        const valid = normalizeCodeSnippet(raw) !== null;
-        if (!valid) codeCounts.invalid++;
-        else if (includeCode) codeCounts.eligible++;
+      const sources: SelectionSource[] = [];
+      if (includeCode) {
+        for (const raw of data.codeSnippets as unknown[]) {
+          const detail = normalizeCodeSnippet(raw);
+          if (!detail) {
+            codeCounts.invalid++;
+          } else {
+            codeCounts.eligible++;
+            sources.push({ kind: "code", raw, detail, rank: detail.rank, order: sources.length });
+          }
+        }
       }
-      for (const raw of data.infoSnippets) {
-        const valid = normalizeInfoSnippet(raw) !== null;
-        if (!valid) infoCounts.invalid++;
-        else if (includeInfo) infoCounts.eligible++;
+      if (includeInfo) {
+        for (const raw of data.infoSnippets as unknown[]) {
+          const detail = normalizeInfoSnippet(raw);
+          if (!detail) {
+            infoCounts.invalid++;
+          } else {
+            infoCounts.eligible++;
+            sources.push({ kind: "info", raw, detail, rank: detail.rank, order: sources.length });
+          }
+        }
       }
+      const orderedSources = sources.sort((left, right) => {
+        if (left.rank !== undefined && right.rank !== undefined) {
+          return left.rank === right.rank ? left.order - right.order : left.rank - right.rank;
+        }
+        if (left.rank !== undefined) return -1;
+        if (right.rank !== undefined) return 1;
+        return left.order - right.order;
+      });
 
       const rawRules = data.rules;
       const rules = rawRules && typeof rawRules === "object" && !Array.isArray(rawRules) && Object.keys(rawRules).length > 0
@@ -271,29 +492,28 @@ export function createLibraryDocsToolDefinition() {
         oversized: received, omitted: received,
       });
       const detailsBaseLength = JSON.stringify(details("ready", {
-        ...resultIdentity,
+        ...detailExtras,
         codeCounts: maxCounts(codeCounts.received),
         infoCounts: maxCounts(infoCounts.received),
         estimatedTokens: maxTokens,
       })).length;
       const rulesJsonLength = rules ? JSON.stringify(rules).length : 0;
 
-      const toCodeUnit = (raw: unknown): SelectionUnit | null => {
-        const detail = normalizeCodeSnippet(raw);
-        if (!detail) return null;
-        const markdown = serializeCodeSnippet(detail);
-        const upstream = validUpstreamTokens((raw as Record<string, unknown>).codeTokens);
-        detail.tokens = Math.max(upstream ?? 0, estimateTokens(markdown));
-        return { kind: "code", markdown, tokens: detail.tokens, detail };
-      };
-      const toInfoUnit = (raw: unknown): SelectionUnit | null => {
-        const detail = normalizeInfoSnippet(raw);
-        if (!detail) return null;
+      const toSelectionUnit = (source: SelectionSource): SelectionUnit => {
+        if (source.kind === "code") {
+          const detail = source.detail as LibraryDocsCodeSnippetDetail;
+          const markdown = serializeCodeSnippet(detail);
+          const upstream = validUpstreamTokens((source.raw as Record<string, unknown>).codeTokens);
+          detail.tokens = Math.max(upstream ?? 0, estimateTokens(markdown));
+          return { kind: "code", markdown, tokens: detail.tokens, rank: detail.rank, detail };
+        }
+        const detail = source.detail as LibraryDocsInfoSnippetDetail;
         const markdown = serializeInfoSnippet(detail);
-        const upstream = validUpstreamTokens((raw as Record<string, unknown>).contentTokens);
+        const upstream = validUpstreamTokens((source.raw as Record<string, unknown>).contentTokens);
         detail.tokens = Math.max(upstream ?? 0, estimateTokens(markdown));
-        return { kind: "info", markdown, tokens: detail.tokens, detail };
+        return { kind: "info", markdown, tokens: detail.tokens, rank: detail.rank, detail };
       };
+
       const runSelection = (summaryReserveChars: number) => {
         const runCodeCounts: LibraryDocsKindCounts = { ...codeCounts, returned: 0, oversized: 0, omitted: 0 };
         const runInfoCounts: LibraryDocsKindCounts = { ...infoCounts, returned: 0, oversized: 0, omitted: 0 };
@@ -304,6 +524,8 @@ export function createLibraryDocsToolDefinition() {
         let detailsDelta = 0;
         let codeSelected = 0;
         let infoSelected = 0;
+        const reserveChars = headerReserveChars + (summaryReserveChars ? summaryReserveChars + 2 : 0);
+        const reserveTokens = Math.ceil((headerReserveChars + summaryReserveChars) / 4);
 
         const markOversized = (unit: SelectionUnit) => {
           if (unit.kind === "rules") rulesOmitted = true;
@@ -334,9 +556,9 @@ export function createLibraryDocsToolDefinition() {
           }
 
           const proposedChars = selectedChars + (selected.length ? 2 : 0) + unit.markdown.length;
-          const charsWithSummary = proposedChars + (summaryReserveChars ? summaryReserveChars + 2 : 0);
+          const charsWithSummary = proposedChars + reserveChars;
           const tokensWithSummary = Math.max(
-            selectedTokens + unit.tokens + Math.ceil(summaryReserveChars / 4),
+            selectedTokens + unit.tokens + reserveTokens,
             Math.ceil(charsWithSummary / 4),
           );
           if (tokensWithSummary > maxTokens
@@ -358,17 +580,8 @@ export function createLibraryDocsToolDefinition() {
           const markdown = serializeRules(rules);
           consider({ kind: "rules", markdown, tokens: estimateTokens(markdown) });
         }
-        if (includeCode) {
-          for (const raw of data.codeSnippets as unknown[]) {
-            const unit = toCodeUnit(raw);
-            if (unit) consider(unit);
-          }
-        }
-        if (includeInfo) {
-          for (const raw of data.infoSnippets as unknown[]) {
-            const unit = toInfoUnit(raw);
-            if (unit) consider(unit);
-          }
+        for (const source of orderedSources) {
+          consider(toSelectionUnit(source));
         }
 
         runCodeCounts.returned = codeSelected;
@@ -391,14 +604,15 @@ export function createLibraryDocsToolDefinition() {
         const sections = selection.selected.map((unit) => unit.markdown);
         const summary = omissionSummary(selection);
         if (summary) sections.push(summary);
-        return sections.join("\n\n").trimEnd() || "No documentation found for this query.";
+        const body = sections.join("\n\n").trimEnd() || FALLBACK_DOCS_TEXT;
+        return headerText ? `${headerText}\n\n${body}` : body;
       };
       const finalEstimate = (selection: ReturnType<typeof runSelection>) => Math.max(
         selection.selectedTokens + estimateTokens(omissionSummary(selection)),
         estimateTokens(buildText(selection)),
       );
       const readyDetails = (selection: ReturnType<typeof runSelection>) => details("ready", {
-        ...resultIdentity,
+        ...detailExtras,
         rules: selection.selected.some((unit) => unit.kind === "rules") ? rules : null,
         rulesOmitted: selection.rulesOmitted,
         codeSnippets: selection.selected
@@ -430,6 +644,7 @@ export function createLibraryDocsToolDefinition() {
         content: [{ type: "text" as const, text: buildText(selection) }],
         details: readyDetails(selection),
       };
+
     },
   };
 }

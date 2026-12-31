@@ -71,7 +71,7 @@ Model-callable shell tools are platform-exclusive. Linux, macOS, and other non-W
 
 The `web_search`, `web_image_search`, and `web_fetch` tools run through Jina, and the `library_search` and `library_docs` tools run through Context7. `library_search` discovers library candidates and exact Context7 library IDs, and `library_docs` retrieves bounded documentation for one exact library ID — pass the ID returned by `library_search` into `library_docs`.
 
-Set `JINA_API_KEY` and `CONTEXT7_API_KEY`, or add the keys to Pi-owned `auth.json`; environment variables take precedence:
+Set `JINA_API_KEY` and, optionally, `CONTEXT7_API_KEY`, or add the keys to Pi-owned `auth.json`; environment variables take precedence:
 
 ```json
 {
@@ -79,10 +79,12 @@ Set `JINA_API_KEY` and `CONTEXT7_API_KEY`, or add the keys to Pi-owned `auth.jso
     "key": "jina-..."
   },
   "context7": {
-    "key": "ctx7-..."
+    "key": "ctx7sk-..."
   }
 }
 ```
+
+`CONTEXT7_API_KEY` is optional: without it, `library_search` and `library_docs` send anonymous Context7 requests at the provider's low anonymous rate limits, and a free key from https://context7.com/dashboard raises the limit; an anonymous `429` suggests setting the key. `library_docs` accepts an optional `version` (which overrides a `/owner/repo/version` or `/owner/repo@version` suffix in `libraryId`) and an optional `language` soft-ranking preference that prioritizes matching examples without filtering language-neutral docs. Context7 v2 responses order snippets across `codeSnippets` and `infoSnippets` by their shared `rank`, and the tools surface provider version-fallback notes and library-move notices. `library_search` prints compact single-line candidate blocks, keeps all metadata in `details`, and notes when teamspace library policies filtered the results.
 
 `web_fetch` keeps its ordinary generic HTTP(S) behavior: it accepts any ordinary URL, including a remote PDF URL when the Jina Reader can process it, with no dedicated PDF handling.
 

@@ -81,6 +81,14 @@ try {
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.question?.maxLength, 500);
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passages?.minimum, 1);
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passage_size?.maximum, 500);
+  assert.deepEqual(tools.get("library_search")?.parameters?.properties?.mode?.enum, ["quality", "fast"]);
+  assert.equal(tools.get("library_search")?.parameters?.properties?.mode?.anyOf, undefined);
+  assert.deepEqual(tools.get("library_docs")?.parameters?.properties?.mode?.enum, ["quality", "fast"]);
+  assert.equal(tools.get("library_docs")?.parameters?.properties?.mode?.anyOf, undefined);
+  assert.deepEqual(tools.get("library_docs")?.parameters?.properties?.kind?.enum, ["all", "code", "info"]);
+  assert.equal(tools.get("library_docs")?.parameters?.properties?.kind?.anyOf, undefined);
+  assert.equal(tools.get("library_docs")?.parameters?.properties?.version?.maxLength, 100);
+  assert.equal(tools.get("library_docs")?.parameters?.properties?.language?.maxLength, 40);
   const askTool = tools.get("ask");
   assert.equal(askTool?.parameters?.properties?.questions?.maxItems, 10);
   assert.equal(askTool?.parameters?.properties?.questions?.items?.properties?.allowComment?.default, false);
