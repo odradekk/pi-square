@@ -54,7 +54,7 @@ export function withAnchoredReadGuidelines(definition: GenericDefinition): Gener
 /**
  * Wraps a Pi read definition so the factory executes the read, then the shared
  * anchor transform rewrites the model content. The wrapper is renderer-free:
- * the parent display path uses it, so anchoring stays one implementation.
+ * the parent anchored read override uses it, so anchoring stays one implementation.
  *
  * @param fallbackCwd Directory used when the execution context provides no cwd.
  */

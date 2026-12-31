@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0023
 ---
 
 # Retire the Claude-derived visual language and its terracotta palette

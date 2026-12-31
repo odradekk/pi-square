@@ -1,73 +1,45 @@
 # pi-square
 
-This context defines the language of the pi-square extension package: the tools that it gives to a Pi session, and the operational presentation that it owns.
+This context defines the language of the pi-square extension package: the tools that it gives to a Pi session, and the hash-anchored editing model that it owns.
 
 ## Language
 
-### Operational display
+### Anchored editing
 
-**Operational interface**:
-The renderer-owned presentation surfaces for operational activity, including tool work, results, status, and management views. It includes Pi built-ins and third-party tools that explicitly delegate rendering to pi-square, but excludes ordinary conversation messages and the main input surface.
-_Avoid_: frontend, whole TUI, chat UI
+**Anchor**:
+The stable, unique three-character prefix that anchored `read` adds to a text line so later edits can target that observed line. An anchor belongs to the exact content version it was served for.
+_Avoid_: marker, tag, pointer
 
-**Native shell**:
-A Pi-owned outer container whose rendering is not exposed to pi-square, such as the shell around native confirmations, notifications, or background custom messages. The calm operational display applies to pi-square-owned content inside it, not to the shell itself.
-_Avoid_: operational interface, custom workflow
+**Served row**:
+An anchored line row that was returned to an owner for a specific content checksum and remains eligible for authorization until that version changes. Rows served for any other version authorize nothing.
+_Avoid_: cached line, known hash
 
-**Calm operational display**:
-pi-square's own low-noise presentation language for the operational interface, defined across information hierarchy, typography, semantic color, symbols, spacing, and state expression. A tool row answers what ran, what it acted on, and how it ended, while optional body space carries evidence rather than repeated status. It does not extend to Pi's conversation or input surfaces.
-_Avoid_: dense console, decorated cards, free-form tool output, Claude-like visual language
+**Survivor transition**:
+The single publication step in which the acting owner's own successful `replace` or `insert` carries observed anchors that stayed outside the edit interval and kept their bytes and hash identity into the new content version. Consumed rows, inserts, whole-file writes, other owners, and external changes never produce a survivor transition.
+_Avoid_: anchor carry-over, hash intersection
 
-**Two-level hue**:
-The rule that color carries exactly two kinds of meaning in the calm operational display: operational state, on the state marker and diff added or removed lines; and identity, on tool titles, the brand mark, links, and interactive focus. Targets, evidence bodies, and prose stay neutral, and no element is colored for decoration.
-_Avoid_: state-only hue, accent styling, syntax highlighting
+**Operation boundary**:
+The per-target boundary that resolves one canonical target and holds queue participation, cross-process exclusion, disk observation, filesystem mutation, and the anchored store transaction together. Reads, inserts, replaces, and anchored writes all pass through it.
+_Avoid_: anchor manager, lock wrapper
 
-**Evidence body**:
-The optional content below a tool row that carries reviewable evidence such as matches, command output, fetched content, or a diff. It does not restate the row's outcome or identity.
-_Avoid_: payload dump, metadata block, second summary
+**Owner partition**:
+The owner-scoped region of an anchored store. Parent-session operations use the `parent` owner, and served rows or snapshots are never shared across owners or stores.
+_Avoid_: shared cache, global store
 
-**Running pulse**:
-The subtle brightness oscillation of the running state marker in full-color, full-motion sessions. It is a lifecycle cue only and becomes static when color or full motion is unavailable.
-_Avoid_: spinner, glyph animation, animated progress bar
+**Empty-file anchor**:
+The synthetic `HASH│` anchor row returned for reading an existing empty file. `insert` may initialize that file through the synthetic anchor without carrying it into the installed content.
+_Avoid_: sentinel line, blank anchor
 
-**Operational state**:
-The actual semantic condition of operational work, formed from one lifecycle and any compatible qualifiers. It is independent of how that condition is drawn.
-_Avoid_: icon state, display status
-
-**Lifecycle**:
-The primary progression of operational work through queued, pending, running, completed, failed, or aborted. Exactly one lifecycle applies at a time.
-_Avoid_: qualifier, state marker
-
-**Qualifier**:
-An additional condition such as warning, retrying, cancelling, truncated, projected, or needs-input that can coexist with a lifecycle. A qualifier refines meaning without replacing the lifecycle.
-_Avoid_: lifecycle, free-form status
-
-**State marker**:
-The fixed visual symbol that represents an operational state within the calm operational display. The marker set may be extended when pi-square must preserve additional operational-state distinctions.
-_Avoid_: status, state
-
-**Collapsed entry**:
-The resting presentation of a tool entry in the operational interface: exactly one row that carries the state marker, title, target, outcome summary, and elapsed duration. The mutation family is the only exception.
-_Avoid_: folded card, multi-row summary
-
-**Mutation family**:
-The four tools whose collapsed entries keep a bounded evidence body below the header row: edit, insert, replace, and write. The anchored mutations have the narrowest shape: their successful evidence body is the authoritative diff only; every non-mutation tool keeps its evidence body visible only when expanded.
-_Avoid_: payload tools, edit tools
-
-**Content column**:
-The width that an operational display entry occupies in the wide layout tier (viewport of 100 columns or more): 60 percent of the viewport width, at least 60 cells, left-aligned. Below the wide tier an entry occupies the full width.
-_Avoid_: full width, fixed width, centered column
+**Native path authority**:
+Pi 0.84.2's path resolution for built-in tools, including absolute, `~`, cwd-relative, `../`, and symlink-resolved targets. Anchored parent tools accept the same paths without an added workspace-containment refusal.
+_Avoid_: workspace jail, sandboxed path
 
 ### Tooling
 
 **Extension tool**:
-A model-callable tool that pi-square registers in a session. It is not a Pi built-in, although pi-square can replace the presentation of a built-in.
+A model-callable tool that pi-square registers in a session. It is not a Pi built-in, although anchored editing supplies a replacement definition for Pi's `read` and `write` built-ins through Pi's public factories.
 _Avoid_: custom tool, plugin, native tool
 
-**Platform package**:
-A native executable that an npm optional dependency delivers per platform, resolved through the installed package rather than PATH.
-_Avoid_: vendored dependency, native module
-
 **Retired tool**:
-An extension tool that a major release deletes completely, including its code, dependencies, assets, catalog entry, and documented rules. A retired name stays invalid rather than becoming an alias.
+A tool, command, module, asset, or configuration section that a major release deletes completely, including its code, dependencies, tests, and documented rules. A retired name stays invalid rather than becoming an alias.
 _Avoid_: deprecated tool, disabled tool, legacy tool

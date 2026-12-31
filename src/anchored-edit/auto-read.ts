@@ -18,8 +18,8 @@ function append(content: AgentToolResult<unknown>["content"], text: string): { c
 
 /**
  * The parent session's anchored write integration. One write session is
- * attached per session start; the display registration constructs the parent
- * `write` definition from Pi's public factory with the session's narrow
+ * attached per session start; parent built-in registration constructs the
+ * parent `write` definition from Pi's public factory with the session's narrow
  * execution context and operations injected, so the write joins the fixed
  * queue-then-lock protocol, and these handlers only present the precomputed
  * auto-read appendix on the result.

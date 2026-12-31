@@ -2,9 +2,7 @@ import {
   type ExtensionAPI,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { decorateInternalTool } from "../display/internal-adapters";
-import { sanitizeDisplayLine, truncateCodePoints } from "../display/sanitize";
-import type { DisplayRuntimeProvider } from "../display/tool-renderer";
+import { sanitizeDisplayLine, truncateCodePoints } from "../core/sanitize";
 import { isWindowsPlatform } from "./platform";
 import { createPwshToolDefinition, getPwshProbe } from "./tools/pwsh";
 import type { PwshProbe } from "./spawn";
@@ -26,14 +24,13 @@ function safeDiagnostic(value: unknown): string {
 export default function registerShellTools(
   pi: ExtensionAPI,
   options: ShellRegistrationOptions = {},
-  runtime?: DisplayRuntimeProvider,
 ): void {
   const platform = options.platform ?? process.platform;
   const windows = isWindowsPlatform(platform);
 
   if (windows) {
     const definition = options.createPwshDefinition?.() ?? createPwshToolDefinition();
-    pi.registerTool(runtime ? decorateInternalTool(definition, runtime) : definition);
+    pi.registerTool(definition);
     pi.on("session_start", async (_event, ctx) => {
       const active = pi.getActiveTools();
       const allowed = active.filter((name) => name !== "bash");

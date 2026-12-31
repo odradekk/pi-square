@@ -1,18 +1,11 @@
 import assert from "node:assert/strict";
-import { stripVTControlCharacters } from "node:util";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Module from "node:module";
 
-import { initTheme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
 import jiti from "jiti";
-
-// Initialize the global theme so getMarkdownTheme()/keyHint() produce
-// deterministic styled output for the render assertions below.
-initTheme();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(__dirname, "..", "..");
@@ -84,44 +77,9 @@ function readerOk({ title = "", url, finalUrl, description = "", content, usage,
 
 const webSearchModule = load(join(packageRoot, "src", "web", "tools", "web-search.ts"));
 const webFetchModule = load(join(packageRoot, "src", "web", "tools", "web-fetch.ts"));
-const renderModule = load(join(packageRoot, "src", "web", "shared", "render.ts"));
 
 const { createWebSearchToolDefinition, registerWebSearchTool } = webSearchModule;
 const { createWebFetchToolDefinition, registerWebFetchTool } = webFetchModule;
-const { formatMarkdownLink, formatMarkdownUrl, sanitizeMarkdownForTerminal } = renderModule;
-
-// ---------------------------------------------------------------------------
-// Render helpers
-// ---------------------------------------------------------------------------
-
-// Passthrough theme for the `theme` render argument. keyHint() and the
-// Markdown component use the real global theme; we strip ANSI before asserting.
-const plainTheme = {
-  fg(_color, text) {
-    return String(text);
-  },
-  bold(text) {
-    return String(text);
-  },
-  bg(_color, text) {
-    return String(text);
-  },
-};
-
-const NO_CONTEXT = { lastComponent: undefined };
-
-function render(component, width) {
-  return component.render(width).map((line) => stripVTControlCharacters(line));
-}
-
-function assertMaxWidth(renderedLines, width) {
-  for (const line of renderedLines) {
-    assert.ok(
-      visibleWidth(line) <= width,
-      `rendered line exceeds width ${width} (${visibleWidth(line)}): ${JSON.stringify(line)}`,
-    );
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Temp agent dir for missing-key tests
@@ -160,42 +118,6 @@ function withKey(fn) {
 }
 
 // === Registration & shell ===
-
-test("Markdown display sanitization removes terminal controls and neutralizes source-authored links", () => {
-  assert.equal(
-    formatMarkdownLink("A [remote] *title*", "https://example.com/a b"),
-    "[A \\[remote\\] \\*title\\*](<https://example.com/a%20b>)",
-  );
-  assert.equal(formatMarkdownUrl("javascript:alert(1)"), "javascript:alert(1)");
-  assert.equal(formatMarkdownLink("Unsafe", "javascript:alert(1)"), "Unsafe (javascript:alert(1))");
-
-  const safe = sanitizeMarkdownForTerminal([
-    "\x1b]0;owned\x07[x](javascript:alert(1))",
-    "[x][bad]",
-    "[bad]: javascript:alert(1)",
-    "[remote](https://evil.example/path)",
-    "www.evil.example user@evil.example",
-    "<javascript:alert(1)>",
-    "> [shortcut]",
-    ">",
-    "> [shortcut]: javascript:alert(1)",
-    "`[inline](javascript:literal)`",
-    "```md",
-    "[code](javascript:literal)",
-    "```",
-  ].join("\n"));
-  assert.equal(safe.includes("\x1b"), false);
-  assert.ok(safe.includes("\\[x](javascript\\:alert(1))"));
-  assert.ok(safe.includes("\\[x]\\[bad]"));
-  assert.ok(safe.includes("\\[bad]: javascript\\:alert(1)"));
-  assert.ok(safe.includes("\\[remote](https\\://evil.example/path)"));
-  assert.ok(safe.includes("www\\.evil.example user\\@evil.example"));
-  assert.ok(safe.includes("\\<javascript\\:alert(1)>"));
-  assert.ok(safe.includes("> \\[shortcut]"));
-  assert.ok(safe.includes("> \\[shortcut]: javascript\\:alert(1)"));
-  assert.ok(safe.includes("`[inline](javascript:literal)`"), "inline code stays exact");
-  assert.ok(safe.includes("```md\n[code](javascript:literal)\n```"), "fenced code stays exact");
-});
 
 test("registerWebSearchTool registers tool named web_search", () => {
   const tools = new Map();
@@ -366,7 +288,7 @@ test(
 );
 
 test(
-  "web_fetch keeps links and image summaries in both model content and the display body slice",
+  "web_fetch keeps links and image summaries in both model content and the details body slice",
   withKey(async () => {
     const mock = installMockFetch(() =>
       readerOk({

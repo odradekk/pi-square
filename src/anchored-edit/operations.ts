@@ -725,7 +725,7 @@ export async function runAnchoredInsert(input: AnchoredInsertInput): Promise<Anc
 export interface AutoReadAnchorsInput {
   /** Canonical target path. */
   path: string;
-  /** Model-visible path string used for display and anchored-row text. */
+  /** Model-visible path string used for output and anchored-row text. */
   displayPath: string;
   /** Initiating workspace root owning the store. */
   workspaceRoot: string;
@@ -761,7 +761,7 @@ export async function renderAutoReadAnchors(input: AutoReadAnchorsInput): Promis
     });
     if (file.kind !== "text") return undefined;
     // Read through the boundary-locked canonical target, never through the
-    // display path: a retargeted symlink must not redirect the appendix.
+    // model-visible path: a retargeted symlink must not redirect the appendix.
     const normalized = await readNormFile(input.path, input.workspaceRoot, {
       maxLines: MAX_HASH_LINES,
       preloadedFile: file,

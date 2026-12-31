@@ -14,7 +14,6 @@ const { default: registerTodo, TodoParamsSchema } = load(join(packageRoot, "src"
 function createRuntime(entries = [], overrides = {}) {
   const events = new Map();
   const tools = new Map();
-  const widgets = [];
   const pi = {
     on(name, handler) { events.set(name, handler); },
     registerTool(definition) { tools.set(definition.name, definition); },
@@ -25,11 +24,9 @@ function createRuntime(entries = [], overrides = {}) {
   };
   registerTodo(pi);
   const ctx = {
-    hasUI: overrides.hasUI ?? false,
-    ui: overrides.hasUI ? { setWidget(...args) { widgets.push(args); } } : undefined,
     sessionManager: { getBranch: () => entries },
   };
-  return { entries, events, widgets, tool: tools.get("todo"), ctx };
+  return { entries, events, tool: tools.get("todo"), ctx };
 }
 
 async function execute(runtime, params) {
@@ -84,7 +81,6 @@ test("set returns JSON v1, starts the first pending item, and writes v2", async 
   assert.equal(body.changed, true);
   assert.deepEqual(body.counts, { total: 3, pending: 1, inProgress: 1, completed: 1 });
   assert.equal(body.currentId, "todo-1");
-  assert.equal(body.widget, "unavailable");
   assert.equal(runtime.entries.length, 1);
   assert.equal(runtime.entries[0].customType, "pi-square.todo.v2");
   assert.equal(runtime.entries[0].data.version, 2);
@@ -266,13 +262,13 @@ test("persistence failure leaves in-memory and branch state unchanged", async ()
   assert.doesNotMatch(result.content[0].text, /owned/);
 });
 
-test("clear resets state and removes the interactive widget", async () => {
-  const runtime = createRuntime([], { hasUI: true });
+test("clear resets the task list and reports the pending snapshot", async () => {
+  const runtime = createRuntime();
   await execute(runtime, { action: "set", todos: [{ text: "One" }] });
   const result = await execute(runtime, { action: "clear" });
-  assert.equal(result.details.widget, "cleared");
+  assert.equal(result.details.changed, true);
   assert.equal(result.details.counts.total, 0);
-  assert.equal(runtime.widgets.at(-1)[1], undefined);
+  assert.equal(payload(result).counts.total, 0);
 });
 
 let failures = 0;

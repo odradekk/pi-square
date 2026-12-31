@@ -40,7 +40,7 @@ import {
   WEB_FETCH_THIN_CONTENT_THRESHOLD,
   type WebFetchContentMode,
   type WebFetchDetails,
-  type WebFetchDisplayPage,
+  type WebFetchPageDetails,
   type WebFetchFailedUrl,
   type WebFetchMode,
   type WebFetchPageMeta,
@@ -630,7 +630,7 @@ export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefin
         ));
 
         const parts: string[] = [];
-        const pages: WebFetchDisplayPage[] = [];
+        const pages: WebFetchPageDetails[] = [];
         const results: WebFetchPageMeta[] = [];
         const failedUrls: WebFetchFailedUrl[] = [];
         const imageItems: Array<{ type: "image"; data: string; mimeType: string }> = [];
@@ -654,7 +654,7 @@ export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefin
               tokens,
               retried: outcome.retried,
             });
-            const displayPage: WebFetchDisplayPage = {
+            const displayPage: WebFetchPageDetails = {
               url: outcome.url,
               title: page.title || shortenUrl(outcome.url),
               lines,
@@ -700,7 +700,7 @@ export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefin
           } else {
             parts.push(`## ${shortenUrl(outcome.url)}\n\n[Failed: ${outcome.error}]`);
             failedUrls.push({ url: outcome.url, error: outcome.error!, retried: outcome.retried });
-            const failedPage: WebFetchDisplayPage = {
+            const failedPage: WebFetchPageDetails = {
               url: outcome.url,
               title: shortenUrl(outcome.url),
               lines: 0,
@@ -716,7 +716,7 @@ export function createWebFetchToolDefinition(deps: WebFetchDeps = {}): ToolDefin
 
         // Rebuild the joined content (byte-for-byte identical to
         // parts.join("\n\n---\n\n")) while recording absolute UTF-16 offsets
-        // for each page section so renderers can slice the body straight out
+        // for each page section so consumers can slice the body straight out
         // of `content` without duplicating it inside `details`.
         const SECTION_SEPARATOR = "\n\n---\n\n";
         let content = "";

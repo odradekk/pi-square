@@ -9,6 +9,12 @@ status: accepted
 > five-family count recorded below is four families. The Subagents retirement
 > decision and the rest of this record remain in force.
 >
+> Note: [ADR-0023](0023-retire-tui-beautification.md) retires the display
+> subsystem, operational footer, Prompt Manager, and their remaining
+> display-only foundations, superseding this record's retention statements
+> for them. The Subagents retirement and the rest of this record remain in
+> force.
+>
 > Note: [ADR-0022](0022-retire-ssh.md) supersedes this record's retention
 > statement for the confirmation coordinator: when SSH was retired, the
 > coordinator had no remaining production caller and was removed with it.

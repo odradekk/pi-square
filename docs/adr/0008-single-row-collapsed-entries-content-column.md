@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0023
 ---
 
 # Single-row collapsed entries, 60% content column, state-only muted palette

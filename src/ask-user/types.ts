@@ -45,7 +45,7 @@ export interface SelectedAnswerOption {
   label: string;
 }
 
-/** A submitted, self-contained answer returned to the model and renderer. */
+/** A submitted, self-contained answer returned to the model. */
 export interface SubmittedAnswer {
   questionId: string;
   questionText: string;

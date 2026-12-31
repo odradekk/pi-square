@@ -14,7 +14,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { sanitizeDisplayText } from "../display/sanitize";
+import { sanitizeDisplayText } from "../core/sanitize";
 import type {
   AnswerDraft,
   AskProgress,
