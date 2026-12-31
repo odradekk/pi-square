@@ -26,10 +26,6 @@ writeFileSync(join(agentDir, "auth.json"), "{}\n", "utf8");
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
   packages: [{ source: packageRoot }],
   quietStartup: true,
-  // #218: a small keep-recent window lets Pi's own prepareCompaction find a
-  // cut point on the smoke-sized conversation so the real seam reaches the
-  // extension takeover.
-  compaction: { keepRecentTokens: 200 },
 }, null, 2) + "\n");
 const settingsManager = SettingsManager.create(cwd, agentDir);
 // noSkills suppresses the host's default skill discovery (Pi 0.84.2 always
@@ -127,10 +123,6 @@ try {
   assert.equal(todoResult.details.counts.total, 1);
   assert.equal(todoResult.details.currentId, "smoke");
   assert.equal(JSON.parse(todoResult.content[0].text).version, 1);
-
-  // The fake model and stream stub existed only for the compaction seams; the
-  // remaining sections run model-agnostic like the rest of the smoke.
-  session.agent.state.model = undefined;
 
   console.log("pi-square smoke: OK");
 } finally {

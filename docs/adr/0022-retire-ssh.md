@@ -6,6 +6,11 @@ status: accepted
 > manager and the display subsystem referenced below. The SSH retirement
 > decision and the rest of this record remain in force; `/display`
 > references are historical.
+>
+> Note: [ADR-0025](0025-retire-anchored-editing.md) retires hash-anchored
+> editing and the Config V2 loader, so the configuration-reading statements
+> below are historical; pi-square no longer reads `pi-square.json`. The SSH
+> retirement and the rest of this record remain in force.
 
 # Retire the SSH tool and ssh2 dependency
 

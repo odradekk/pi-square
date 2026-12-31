@@ -35,6 +35,9 @@ compatibility shims:
   `tests/core/workspace-path.test.mjs`. The module keeps only the
   production-consumed `getAgentPath`, which `src/web/shared/auth.ts` uses to
   read Pi-owned `auth.json`.
+- The zero-consumer internal dead exports `platformShellTool` in
+  `src/shell/platform.ts` and `registerPwshTool` in `src/shell/tools/pwsh.ts`,
+  found during the orphan audit after the feature left.
 - The empty Config V2 loader `src/core/config.ts`, `src/core/diagnostics.ts`,
   `getProjectPath` in `src/core/paths.ts`, `tests/config.test.mjs`, and the
   `session_start` configuration loading, `loadConfig`, `emitDiagnostics`, and
@@ -80,13 +83,14 @@ This decision supersedes [ADR-0005](0005-adopt-workspace-scoped-hash-anchored-ed
 and [ADR-0014](0014-anchored-operation-boundary.md) in full: the anchored
 editing feature, its operation boundary, its store, and its lock no longer
 exist. It supersedes the retention statements in
+[ADR-0018](0018-retire-shadow-minds.md) and
 [ADR-0019](0019-retire-subagents.md) for `src/core/safe-write.ts` and the
 workspace-boundary helpers, and the statements in
 [ADR-0022](0022-retire-ssh.md) and
-[ADR-0023](0023-retire-tui-beautification.md) that kept anchored editing and
-its minimal Config V2 schema in place; their tool, display, and theme
-retirements remain in force. Historical ADRs, plans, reviews, and
-`CHANGELOG.md` stay as written apart from supersession notes.
+[ADR-0023](0023-retire-tui-beautification.md) that kept anchored editing,
+its minimal Config V2 schema, and `pi-square.json` validation in place;
+their feature retirements remain in force. Historical ADRs, plans, reviews,
+and `CHANGELOG.md` stay as written apart from supersession notes.
 
 This retirement follows the complete-retirement mechanic of
 [ADR-0002](0002-retire-low-usage-tools.md), [ADR-0018](0018-retire-shadow-minds.md),
