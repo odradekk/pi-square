@@ -4,6 +4,10 @@ status: accepted
 
 # Retire low-usage tools
 
+> Note: [ADR-0026](0026-retire-pwsh.md) retires the `pwsh` tool and
+> `src/shell/`, so this record's `pwsh` reference is historical; shell tools
+> belong to Pi on every platform. The rest of this record remains in force.
+
 In the 7.0 release, pi-square will retire the `sg`, `scheme`, and `time` tools. Each was used rarely, and a breaking release is the right moment to remove them rather than carry their cost further.
 
 `sg` and `scheme` are retired under the stronger rule: a tool goes when it has low real usage **and** it carries a security-sensitive native dependency or vendored asset. `sg` pulls the `@ast-grep/cli` platform packages, about 150 MB installed per consumer; `scheme` ships 13 MB of vendored Chez Scheme WASM assets inside the published tarball. That combination makes the cost recurring while the benefit stays occasional.
