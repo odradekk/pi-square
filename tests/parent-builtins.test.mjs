@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -15,6 +15,8 @@ const { default: jiti } = await import(pathToFileURL(require.resolve("jiti")).hr
 const load = jiti(import.meta.url, { moduleCache: false });
 const { default: registerParentBuiltins } = await load(join(packageRoot, "src", "anchored-edit", "parent-builtins.ts"));
 const { createParentAnchoredWrite } = await load(join(packageRoot, "src", "anchored-edit", "auto-read.ts"));
+const { anchoredStoreDir } = await load(join(packageRoot, "src", "anchored-edit", "paths.ts"));
+const { loadAnchoredHashStore, PARENT_OWNER } = await load(join(packageRoot, "src", "anchored-edit", "workspace-support.ts"));
 
 const OWN = { path: "/package/src/index.ts", source: "@odradekk/pi-square", scope: "user", origin: "package" };
 const EXTERNAL = { path: "/other/extension.ts", source: "other", scope: "user", origin: "top-level" };
@@ -104,6 +106,28 @@ async function withFixture(fn) {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
     rmSync(root, { recursive: true, force: true });
+  }
+}
+
+
+function lockAreaOf(sessionDir, cwd) {
+  return join(anchoredStoreDir(sessionDir, realpathSync(cwd)), "locks");
+}
+
+function lockEntriesOf(sessionDir, cwd) {
+  try {
+    return readdirSync(lockAreaOf(sessionDir, cwd));
+  } catch {
+    return [];
+  }
+}
+
+async function servedStateOf(sessionDir, cwd, target, content) {
+  const store = await loadAnchoredHashStore(anchoredStoreDir(sessionDir, realpathSync(cwd)), PARENT_OWNER);
+  try {
+    return store.getServedState(realpathSync(target), content);
+  } finally {
+    store.release();
   }
 }
 
@@ -264,6 +288,21 @@ test("built-in ownership conflicts gate the anchored read surface", async () => 
     assert.equal(notifications.length, 1);
     assert.match(notifications[0][0], /ownership conflict: read/);
     assert.equal(notifications[0][1], "warning");
+
+    const target = join(cwd, "plain-read-conflict.txt");
+    writeFileSync(target, "before\n", "utf8");
+    const result = await harness.definitions.get("write").execute(
+      "pb:write-read-conflict",
+      { path: "plain-read-conflict.txt", content: "after\n" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    assert.match(textOf(result), /Successfully wrote/);
+    assert.equal(readFileSync(target, "utf8"), "after\n");
+    assert.deepEqual(lockEntriesOf(sessionDir, cwd), [], "plain native write leaves no anchored lock");
+    assert.equal(await servedStateOf(sessionDir, cwd, target, "after\n"), undefined, "plain native write publishes no served rows");
+    assert.equal(harness.parentWrite.current()?.takeOutcome("pb:write-read-conflict"), undefined, "plain native write records no anchored outcome");
   });
 });
 
@@ -282,6 +321,12 @@ test("write ownership conflict keeps read available but leaves the write seam in
     const result = await write.execute("pb:write-conflict", { path: "written.txt", content: "x\n" }, undefined, undefined, ctx);
     assert.match(textOf(result), /Successfully wrote/);
     assert.equal(readFileSync(join(cwd, "written.txt"), "utf8"), "x\n");
+    assert.deepEqual(lockEntriesOf(sessionDir, cwd), [], "inactive write seam leaves no anchored lock");
+    assert.equal(
+      await servedStateOf(sessionDir, cwd, join(cwd, "written.txt"), "x\n"),
+      undefined,
+      "inactive write seam publishes no served rows",
+    );
     assert.equal(harness.parentWrite.current()?.takeOutcome("pb:write-conflict"), undefined, "inactive write seam records no anchored outcome");
   });
 });
@@ -302,6 +347,9 @@ test("available write seam records an anchored outcome", async () => {
     const outcome = harness.parentWrite.current()?.takeOutcome("pb:write-active");
     assert.ok(outcome, "available write seam records its outcome");
     assert.equal(outcome.canonicalPath, join(cwd, "written.txt"));
+    const lookup = await servedStateOf(sessionDir, cwd, join(cwd, "written.txt"), "x\n");
+    assert.ok(lookup !== undefined && "served" in lookup, "available write seam publishes served rows");
+    assert.deepEqual(lockEntriesOf(sessionDir, cwd), [], "available write seam releases its lock");
   });
 });
 

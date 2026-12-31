@@ -74,7 +74,7 @@ async function emit(runtime, name, event, ctx = {}) {
   registerShellTools(runtime.pi, { platform: "linux" });
   assert.deepEqual([...runtime.tools.keys()], []);
   await emit(runtime, "session_start", { reason: "startup" }, { cwd: "/work", hasUI: false });
-  assert.deepEqual([...runtime.tools.keys()], [], "display built-ins own non-Windows bash registration");
+  assert.deepEqual([...runtime.tools.keys()], [], "non-Windows bash stays Pi-native and is not registered by pi-square");
   assert.equal(runtime.activeSnapshots.length, 0);
   assert.deepEqual(
     await emit(runtime, "tool_call", { toolName: "pwsh", input: { command: "Write-Host no" } }),

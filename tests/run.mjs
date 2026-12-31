@@ -6,6 +6,7 @@ const testsDir = dirname(fileURLToPath(import.meta.url));
 const suites = [
   "config.test.mjs",
   "core/workspace-path.test.mjs",
+  "core/sanitize.test.mjs",
   "native-prompt.test.mjs",
   "parent-builtins.test.mjs",
   "release/package.test.mjs",

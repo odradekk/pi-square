@@ -126,7 +126,6 @@ export default function registerParentBuiltins(
     }
 
     let anchoredWriteActive = false;
-    const baseWrite = createWriteToolDefinition(ctx.cwd);
     const writeDefinition: GenericDefinition = anchoredEditingEnabled && parentAnchoredWrite
       ? (() => {
         const writeSession = parentAnchoredWrite.attachSession(
@@ -138,7 +137,7 @@ export default function registerParentBuiltins(
           operations: writeSession.operations,
         }));
       })()
-      : baseWrite;
+      : createWriteToolDefinition(ctx.cwd);
     pi.registerTool(writeDefinition);
     registeredNames.add("write");
 

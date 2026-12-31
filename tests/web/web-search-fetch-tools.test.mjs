@@ -288,7 +288,7 @@ test(
 );
 
 test(
-  "web_fetch keeps links and image summaries in both model content and the display body slice",
+  "web_fetch keeps links and image summaries in both model content and the details body slice",
   withKey(async () => {
     const mock = installMockFetch(() =>
       readerOk({
