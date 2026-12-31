@@ -1204,6 +1204,40 @@ test("caller abort propagates AbortError even when the request timeout is config
   }
 });
 
+// === Pending reason single-line hygiene ===
+
+test("202 provider reasons are folded into one bounded line", async () => {
+  const multiline = installMockFetch(() =>
+    jsonResponse(202, { error: "library_not_finalized", message: "line one\r\nline two\tline   three" }, { "Retry-After": "30" }),
+  );
+  try {
+    const result = await searchContext7Libraries(
+      { libraryName: "react", query: "hooks", fast: false },
+      "test-key",
+    );
+    assert.equal(result.status, "pending");
+    assert.match(result.message, /Context7 202: library_not_finalized: line one line two line three/);
+    assert.doesNotMatch(result.message, /[\r\n\t]/);
+  } finally {
+    multiline.restore();
+  }
+
+  const huge = installMockFetch(() =>
+    jsonResponse(202, { error: "library_not_finalized", message: "x".repeat(5000) }, { "Retry-After": "30" }),
+  );
+  try {
+    const result = await fetchContext7Context(
+      { libraryId: "/facebook/react", query: "useState", fast: false },
+      "test-key",
+    );
+    assert.equal(result.status, "pending");
+    assert.ok(result.message.length <= 500, "202 provider reason must be length-bounded");
+    assert.ok(result.message.endsWith("…"));
+  } finally {
+    huge.restore();
+  }
+});
+
 // === Run ===
 
 let failed = 0;

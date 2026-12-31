@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { sanitizeDisplayLine } from "../../core/sanitize";
+import { sanitizeDisplayLine, truncateCodePoints } from "../../core/sanitize";
 import { fetchContext7Context, resolveContext7ApiKey } from "../clients/context7";
 import { isAbortError } from "../shared/errors";
 import {
@@ -90,6 +90,10 @@ const LIBRARY_ID_RE = new RegExp(CONTEXT7_LIBRARY_ID_PATTERN);
 const BASE_LIBRARY_ID_RE = /^\/[^/]+\/[^/@]+/;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 const VERSION_REJECT_RE = /[\s\u0000-\u001f\u007f-\u009f]/;
+const LIBRARY_ID_MAX_LENGTH = 500;
+const VERSION_FIELD_MAX_LENGTH = 120;
+const HEADER_BODY_RESERVE_CHARS = 260;
+const FALLBACK_DOCS_TEXT = "No documentation found for this query.";
 
 function baseLibraryId(libraryId: string): string {
   const trimmed = libraryId.trim();
@@ -97,10 +101,34 @@ function baseLibraryId(libraryId: string): string {
   return match ? match[0] : trimmed;
 }
 
-function responseLibraryId(value: unknown): string | null {
+function validLibraryId(value: unknown): string | null {
   if (!isString(value)) return null;
-  const candidate = inlineText(value);
-  return candidate && LIBRARY_ID_RE.test(candidate) ? candidate : null;
+  const candidate = value.trim();
+  if (!candidate || candidate.length > LIBRARY_ID_MAX_LENGTH || VERSION_REJECT_RE.test(candidate)) return null;
+  return LIBRARY_ID_RE.test(candidate) ? candidate : null;
+}
+
+function singleLineText(text: string): string {
+  return cleanContent(text).replace(/\s+/g, " ").trim();
+}
+
+function boundedVersionField(value: unknown): string | null {
+  if (!isString(value)) return null;
+  const singleLine = singleLineText(value);
+  if (!singleLine) return null;
+  return truncateCodePoints(singleLine, VERSION_FIELD_MAX_LENGTH);
+}
+
+function truncateToLength(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  if (maxLength <= 0) return "";
+  if (maxLength === 1) return "…";
+  let result = "";
+  for (const character of text) {
+    if (result.length + character.length > maxLength - 1) break;
+    result += character;
+  }
+  return `${result}…`;
 }
 
 function normalizeContextVersion(raw: unknown): Context7VersionDetail | null {
@@ -109,28 +137,27 @@ function normalizeContextVersion(raw: unknown): Context7VersionDetail | null {
   const detail: Context7VersionDetail = {};
 
   if (isString(value.libraryId)) {
-    const libraryId = inlineText(value.libraryId);
+    const libraryId = validLibraryId(value.libraryId);
     if (libraryId) detail.libraryId = libraryId;
   }
   if (isString(value.requested)) {
-    const requested = inlineText(value.requested);
+    const requested = boundedVersionField(value.requested);
     if (requested) detail.requested = requested;
   }
   if (value.served === null) {
     detail.served = null;
   } else if (isString(value.served)) {
-    const served = inlineText(value.served);
-    detail.served = served || null;
+    detail.served = boundedVersionField(value.served);
   }
   if (value.status === "verified" || value.status === "unverified") {
     detail.status = value.status;
   }
   if (isString(value.currentVersion)) {
-    const currentVersion = inlineText(value.currentVersion);
+    const currentVersion = boundedVersionField(value.currentVersion);
     if (currentVersion) detail.currentVersion = currentVersion;
   }
   if (isString(value.noMatchIn)) {
-    const noMatchIn = inlineText(value.noMatchIn);
+    const noMatchIn = boundedVersionField(value.noMatchIn);
     if (noMatchIn) detail.noMatchIn = noMatchIn;
   }
 
@@ -138,23 +165,32 @@ function normalizeContextVersion(raw: unknown): Context7VersionDetail | null {
 }
 
 function versionNote(version: Context7VersionDetail): string | null {
-  const requested = version.requested ?? "unknown";
-  const status = version.status ?? "unverified";
-  const served = version.served ?? null;
+  const requested = version.requested;
+  const status = version.status;
+  const served = version.served ? version.served : null;
 
   if (version.noMatchIn) {
+    const contextParts: string[] = [];
+    if (requested) contextParts.push(`requested ${requested}`);
+    if (status) contextParts.push(status);
+    const prefix = contextParts.length ? `${contextParts.join(", ")}; ` : "";
     return sanitizeDisplayLine(
-      `Version note: no match in ${version.noMatchIn}; serving ${served ?? "default docs"} (requested ${requested}, ${status}; may include APIs not in ${version.noMatchIn}).`,
+      `Version note: no match in ${version.noMatchIn}; serving ${served ?? "default docs"} (${prefix}may include APIs not in ${version.noMatchIn}).`,
     );
   }
-  if (status === "unverified" || version.served === null) {
-    const current = version.currentVersion ? `, current ${version.currentVersion}` : "";
+  if (status === "unverified" || (requested !== undefined && version.served === null)) {
+    const prefix = requested ? `requested ${requested} not indexed; ` : "";
+    const suffixParts: string[] = [];
+    if (status) suffixParts.push(status);
+    if (version.currentVersion) suffixParts.push(`current ${version.currentVersion}`);
+    const suffix = suffixParts.length ? ` (${suffixParts.join(", ")})` : "";
     return sanitizeDisplayLine(
-      `Version note: requested ${requested} not indexed; falling back to ${served ?? "default docs"} (${status}${current}).`,
+      `Version note: ${prefix}falling back to ${served ?? "default docs"}${suffix}.`,
     );
   }
   if (status === "verified" && served) {
-    return sanitizeDisplayLine(`Version: ${served} (requested ${requested}, verified).`);
+    const requestedPart = requested ? `requested ${requested}, ` : "";
+    return sanitizeDisplayLine(`Version: ${served} (${requestedPart}verified).`);
   }
   return null;
 }
@@ -317,7 +353,7 @@ export function createLibraryDocsToolDefinition() {
         details: details("error", { error: message, ...extra }),
       });
 
-      if (!libraryId || libraryId.length > 500 || !LIBRARY_ID_RE.test(libraryId)) {
+      if (!libraryId || libraryId.length > LIBRARY_ID_MAX_LENGTH || VERSION_REJECT_RE.test(libraryId) || !LIBRARY_ID_RE.test(libraryId)) {
         return errorResult("Invalid libraryId", "libraryId must match the Context7 ID pattern (^/[^/]+/[^/]+([/@][^/]+)?$).");
       }
       if (!query || query.length > 500) return errorResult("Invalid query", "query must be a non-empty string of 1-500 characters.");
@@ -371,15 +407,16 @@ export function createLibraryDocsToolDefinition() {
       const data = result.data as Record<string, unknown>;
 
       const versionDetail = normalizeContextVersion(data.version);
-      let finalLibraryId = result.finalLibraryId;
+      const requestLibraryId = result.finalLibraryId;
+      let finalLibraryId = requestLibraryId;
       let redirected = result.redirected;
-      let movedBases: { from: string; to: string } | null = null;
-      const returnedLibraryId = responseLibraryId(data.libraryId);
+      let moved = false;
+      const returnedLibraryId = validLibraryId(data.libraryId);
       if (returnedLibraryId) {
-        const requestBase = baseLibraryId(result.finalLibraryId);
+        const requestBase = baseLibraryId(requestLibraryId);
         const responseBase = baseLibraryId(returnedLibraryId);
         if (responseBase !== requestBase) {
-          movedBases = { from: requestBase, to: responseBase };
+          moved = true;
           redirected = true;
           finalLibraryId = requestedVersion && returnedLibraryId === `${responseBase}@${requestedVersion}`
             ? responseBase
@@ -392,11 +429,16 @@ export function createLibraryDocsToolDefinition() {
         ...(versionDetail ? { version: versionDetail } : {}),
       };
 
-      const migrationLine = movedBases
-        ? sanitizeDisplayLine(`Context7 moved: ${movedBases.from} -> ${movedBases.to}. Use ${movedBases.to} in later requests.`)
+      const migrationLine = moved
+        ? sanitizeDisplayLine(`Context7 moved: ${requestLibraryId} -> ${finalLibraryId}. Use ${finalLibraryId} in later requests.`)
         : null;
       const versionLine = versionDetail ? versionNote(versionDetail) : null;
-      const headerText = [migrationLine, versionLine].filter((line): line is string => Boolean(line)).join("\n");
+      const rawHeaderText = [migrationLine, versionLine].filter((line): line is string => Boolean(line)).join("\n");
+      const headerCharBudget = Math.max(
+        0,
+        Math.min(CONTEXT7_LIBRARY_DOCS_MARKDOWN_CAP, maxTokens * 4) - HEADER_BODY_RESERVE_CHARS,
+      );
+      const headerText = truncateToLength(rawHeaderText, headerCharBudget);
       const headerReserveChars = headerText ? headerText.length + 2 : 0;
 
       if (!Array.isArray(data.codeSnippets)) return errorResult("Invalid Context7 context response: codeSnippets must be an array", undefined, detailExtras);
@@ -562,7 +604,7 @@ export function createLibraryDocsToolDefinition() {
         const sections = selection.selected.map((unit) => unit.markdown);
         const summary = omissionSummary(selection);
         if (summary) sections.push(summary);
-        const body = sections.join("\n\n").trimEnd() || "No documentation found for this query.";
+        const body = sections.join("\n\n").trimEnd() || FALLBACK_DOCS_TEXT;
         return headerText ? `${headerText}\n\n${body}` : body;
       };
       const finalEstimate = (selection: ReturnType<typeof runSelection>) => Math.max(

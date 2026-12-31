@@ -1979,6 +1979,276 @@ test("library_search consumes the live search response shape without source", as
   }
 });
 
+// === Blind-review regression fixes ===
+
+test("library_docs migration notice uses the finalLibraryId for explicit versions", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const responseIds = ["/new/repo/v1", "/new/repo/v1", "/new/repo@15"];
+  const mock = installMockFetch((_url, _init, index) => contextOk(
+    [{ codeTitle: "Moved", codeList: [{ language: "ts", code: "const moved = true;" }] }],
+    [],
+    undefined,
+    { libraryId: responseIds[index] },
+  ));
+  try {
+    const def = createLibraryDocsToolDefinition();
+
+    const bySuffix = await def.execute("test", { libraryId: "/old/repo/v1", query: "move" });
+    assert.equal(bySuffix.details.finalLibraryId, "/new/repo/v1");
+    assert.ok(bySuffix.content[0].text.startsWith(
+      "Context7 moved: /old/repo/v1 -> /new/repo/v1. Use /new/repo/v1 in later requests.\n\n",
+    ));
+    assert.ok(bySuffix.content[0].text.includes(
+      `-> ${bySuffix.details.finalLibraryId}. Use ${bySuffix.details.finalLibraryId} in later requests.`,
+    ));
+
+    const withVersion = await def.execute("test", { libraryId: "/old/repo", query: "move", version: "15" });
+    assert.equal(withVersion.details.finalLibraryId, "/new/repo/v1");
+    assert.ok(withVersion.content[0].text.startsWith(
+      "Context7 moved: /old/repo -> /new/repo/v1. Use /new/repo/v1 in later requests.\n\n",
+    ));
+    assert.ok(withVersion.content[0].text.includes(
+      `-> ${withVersion.details.finalLibraryId}. Use ${withVersion.details.finalLibraryId} in later requests.`,
+    ));
+
+    const echoedVersion = await def.execute("test", { libraryId: "/old/repo", query: "move", version: "15" });
+    assert.equal(echoedVersion.details.finalLibraryId, "/new/repo");
+    assert.ok(echoedVersion.content[0].text.startsWith(
+      "Context7 moved: /old/repo -> /new/repo. Use /new/repo in later requests.\n\n",
+    ));
+    assert.ok(echoedVersion.content[0].text.includes(
+      `-> ${echoedVersion.details.finalLibraryId}. Use ${echoedVersion.details.finalLibraryId} in later requests.`,
+    ));
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_docs bounds provider version metadata and respects max_tokens", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const huge = "x".repeat(5000);
+  const mock = installMockFetch(() => contextOk(
+    [
+      { codeTitle: "Small", codeTokens: 20, codeList: [{ language: "ts", code: "const small = true;" }] },
+      { codeTitle: "Medium", codeTokens: 150, codeList: [{ language: "ts", code: "const medium = true;" }] },
+    ],
+    [],
+    undefined,
+    {
+      version: {
+        libraryId: "/vercel/next.js/v15.5.28",
+        requested: huge,
+        served: huge,
+        status: "verified",
+      },
+    },
+  ));
+  try {
+    const result = await createLibraryDocsToolDefinition().execute("test", {
+      libraryId: "/vercel/next.js",
+      query: "budget",
+      max_tokens: 500,
+    });
+    assert.equal(result.details.status, "ready");
+    assert.ok(result.details.version.requested.length <= 120);
+    assert.ok(result.details.version.served.length <= 120);
+    assert.equal(result.details.version.libraryId, "/vercel/next.js/v15.5.28");
+    assert.ok(result.content[0].text.length <= 200_000);
+    assert.ok(result.content[0].text.length <= 500 * 4, "text stays within the 500-token character budget");
+    assert.ok(JSON.stringify(result.details).length <= 128_000);
+    assert.ok(result.details.estimatedTokens <= 500);
+    assert.ok(!result.content[0].text.includes(huge));
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_docs truncates huge version fields so details stays within the details cap", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const huge = "x".repeat(130_000);
+  const mock = installMockFetch(() => contextOk([], [], undefined, {
+    version: { libraryId: "/vercel/next.js", requested: huge, served: null, status: "unverified" },
+  }));
+  try {
+    const result = await createLibraryDocsToolDefinition().execute("test", {
+      libraryId: "/vercel/next.js",
+      query: "cap",
+    });
+    assert.equal(result.details.status, "ready");
+    assert.equal(result.details.version.requested.length, 120);
+    assert.equal(result.details.version.served, null);
+    assert.ok(JSON.stringify(result.details).length <= 128_000);
+    assert.ok(result.content[0].text.length <= 200_000);
+    assert.ok(result.details.estimatedTokens <= 12_000);
+    assert.ok(!result.content[0].text.includes(huge));
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_docs rejects malformed library IDs in input and provider metadata", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const oldId = "/old/repo";
+  const overlongId = `/new/${"x".repeat(500)}`;
+  const bodies = [
+    { codeSnippets: [], infoSnippets: [], libraryId: overlongId },
+    { codeSnippets: [], infoSnippets: [], libraryId: "/new/re\npo" },
+    { codeSnippets: [], infoSnippets: [], libraryId: "/new/re\tpo" },
+    { codeSnippets: [], infoSnippets: [], libraryId: "/new/re po" },
+    { codeSnippets: [], infoSnippets: [], libraryId: "/new/re\u0000po" },
+    {
+      codeSnippets: [],
+      infoSnippets: [],
+      version: { libraryId: overlongId, requested: "15", served: "v15", status: "verified" },
+    },
+    {
+      codeSnippets: [],
+      infoSnippets: [],
+      version: { libraryId: "/new/re\npo", requested: "15", served: "v15", status: "verified" },
+    },
+  ];
+  const mock = installMockFetch((_url, _init, index) => jsonResponse(200, bodies[index]));
+  try {
+    const def = createLibraryDocsToolDefinition();
+    for (const badId of ["/facebook/re\nact", "/facebook/re act", "/facebook/re\tact", "/facebook/re\u0000act"]) {
+      const invalid = await def.execute("test", { libraryId: badId, query: "ids" });
+      assert.equal(invalid.details.status, "error");
+      assert.equal(invalid.details.error, "Invalid libraryId");
+    }
+    assert.equal(mock.calls.length, 0, "invalid libraryId inputs must not reach the network");
+
+    for (let index = 0; index < 5; index++) {
+      const result = await def.execute("test", { libraryId: oldId, query: "ids" });
+      assert.equal(result.details.status, "ready");
+      assert.equal(result.details.redirected, false);
+      assert.equal(result.details.finalLibraryId, oldId);
+      assert.doesNotMatch(result.content[0].text, /Context7 moved/);
+    }
+    for (let index = 5; index < bodies.length; index++) {
+      const result = await def.execute("test", { libraryId: oldId, query: "ids", version: "15" });
+      assert.equal(result.details.status, "ready");
+      assert.equal(result.details.version.libraryId, undefined);
+      assert.ok(result.content[0].text.startsWith("Version: v15 (requested 15, verified).\n\n"));
+    }
+    assert.equal(mock.calls.length, bodies.length);
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_docs keeps long migration and version notes within all caps at max_tokens 500", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const oldId = `/${"a".repeat(248)}/${"b".repeat(250)}`;
+  const newId = `/${"c".repeat(248)}/${"d".repeat(250)}`;
+  const noteValue = "v".repeat(120);
+  const mock = installMockFetch(() => contextOk(
+    [{ codeTitle: "Doc", codeTokens: 40, codeList: [{ language: "ts", code: "const doc = true;" }] }],
+    [],
+    undefined,
+    {
+      libraryId: newId,
+      version: {
+        libraryId: newId,
+        requested: noteValue,
+        served: noteValue,
+        status: "unverified",
+        currentVersion: noteValue,
+      },
+    },
+  ));
+  try {
+    const result = await createLibraryDocsToolDefinition().execute("test", {
+      libraryId: oldId,
+      query: "pressure",
+      max_tokens: 500,
+    });
+    assert.equal(result.details.status, "ready");
+    assert.equal(oldId.length, 500);
+    assert.equal(newId.length, 500);
+    assert.equal(result.details.libraryId, oldId);
+    assert.equal(result.details.finalLibraryId, newId);
+    const text = result.content[0].text;
+    assert.ok(text.startsWith(`Context7 moved: ${oldId} -> ${newId}. Use ${newId} in later requests.`));
+    assert.ok(text.length <= 200_000);
+    assert.ok(text.length <= 500 * 4, "header notes and content stay within the max_tokens character budget");
+    assert.ok(result.details.estimatedTokens <= 500);
+    assert.ok(JSON.stringify(result.details).length <= 128_000);
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_docs does not invent version notes from incomplete version objects", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const bodies = [
+    { codeSnippets: [], infoSnippets: [], version: { libraryId: "/facebook/react" } },
+    { codeSnippets: [], infoSnippets: [], version: { served: null } },
+    { codeSnippets: [], infoSnippets: [], version: { requested: "15", served: null } },
+    { codeSnippets: [], infoSnippets: [], version: { status: "unverified" } },
+    { codeSnippets: [], infoSnippets: [], version: { status: "verified", served: "v15" } },
+  ];
+  const mock = installMockFetch((_url, _init, index) => jsonResponse(200, bodies[index]));
+  try {
+    const def = createLibraryDocsToolDefinition();
+
+    const onlyLibraryId = await def.execute("test", { libraryId: "/facebook/react", query: "versions" });
+    assert.deepEqual(onlyLibraryId.details.version, { libraryId: "/facebook/react" });
+    assert.doesNotMatch(onlyLibraryId.content[0].text, /Version/);
+
+    const onlyServedNull = await def.execute("test", { libraryId: "/facebook/react", query: "versions" });
+    assert.deepEqual(onlyServedNull.details.version, { served: null });
+    assert.doesNotMatch(onlyServedNull.content[0].text, /Version/);
+
+    const requestedNull = await def.execute("test", { libraryId: "/facebook/react", query: "versions" });
+    assert.ok(requestedNull.content[0].text.startsWith(
+      "Version note: requested 15 not indexed; falling back to default docs.\n\n",
+    ));
+    assert.doesNotMatch(requestedNull.content[0].text, /unknown/i);
+
+    const unverified = await def.execute("test", { libraryId: "/facebook/react", query: "versions" });
+    assert.ok(unverified.content[0].text.startsWith(
+      "Version note: falling back to default docs (unverified).\n\n",
+    ));
+    assert.doesNotMatch(unverified.content[0].text, /unknown/i);
+
+    const verified = await def.execute("test", { libraryId: "/facebook/react", query: "versions" });
+    assert.ok(verified.content[0].text.startsWith("Version: v15 (verified).\n\n"));
+    assert.doesNotMatch(verified.content[0].text, /unknown/i);
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
+test("library_search and library_docs keep multiline 202 provider reasons single-line", async () => {
+  process.env.CONTEXT7_API_KEY = "test-key";
+  const body = { error: "library_not_finalized", message: "line one\r\nline two\nline three" };
+  const mock = installMockFetch((url) => (
+    url.includes("/libs/search")
+      ? jsonResponse(202, body, { "Retry-After": "30" })
+      : jsonResponse(202, body, { "Retry-After": "60" })
+  ));
+  try {
+    const searchResult = await createLibrarySearchToolDefinition().execute("test", { libraryName: "Next.js", query: "routing" });
+    assert.equal(searchResult.details.status, "pending");
+    assert.match(searchResult.content[0].text, /Library search pending\. Retry in 30s\. Context7 202: library_not_finalized: line one line two line three$/);
+    assert.doesNotMatch(searchResult.content[0].text, /[\r\n]/);
+
+    const docsResult = await createLibraryDocsToolDefinition().execute("test", { libraryId: "/facebook/react", query: "hooks" });
+    assert.equal(docsResult.details.status, "pending");
+    assert.match(docsResult.content[0].text, /Documentation pending \(library not finalized\)\. Retry in 60s\. Context7 202: library_not_finalized: line one line two line three$/);
+    assert.doesNotMatch(docsResult.content[0].text, /[\r\n]/);
+  } finally {
+    mock.restore();
+    delete process.env.CONTEXT7_API_KEY;
+  }
+});
+
 // === Run ===
 
 let failed = 0;

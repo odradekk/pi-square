@@ -50,7 +50,11 @@ retained tool set stays renderer-free (ADR-0023).
   that the served default docs may include APIs absent from the requested
   version; `unverified` or a null `served` value reports the fallback and any
   current version; a verified match reports the served version. Absent
-  `version` and `rules` fields are silent.
+  `version` and `rules` fields are silent. Provider-supplied library IDs are
+  accepted only up to 500 characters without whitespace or control characters,
+  version fields are single-line and length-bounded, and header notes are
+  truncated so the text, details, and token budgets always hold; a `202`
+  provider reason is folded onto one bounded line.
 
 ### Optional inputs and anonymous low-rate auth
 

@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { truncateCodePoints } from "../../core/sanitize";
 import { getServiceKey } from "../shared/auth";
 import { errorMessage, isAbortError } from "../shared/errors";
 import {
@@ -108,6 +109,17 @@ function parseProviderError(status: number, body: string): string {
   } catch {
     return safeBody ? `Context7 ${status}: ${safeBody}` : `Context7 ${status}`;
   }
+}
+
+const PENDING_REASON_MAX_LENGTH = 500;
+
+function pendingReason(body: string): string | undefined {
+  if (!body) return undefined;
+  const singleLine = stripVTControlCharacters(parseProviderError(202, body))
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return singleLine ? truncateCodePoints(singleLine, PENDING_REASON_MAX_LENGTH) : undefined;
 }
 
 const RATE_LIMIT_HINT = "Set CONTEXT7_API_KEY (create a free key at https://context7.com/dashboard) for higher rate limits.";
@@ -332,7 +344,7 @@ export async function searchContext7Libraries(
         if (kind === "caller") throw abortError();
         if (kind === "timeout") return { status: "error", data: null, error: timeoutError(attempt) };
       }
-      const message = body ? parseProviderError(202, body) : undefined;
+      const message = pendingReason(body);
       return { status: "pending", data: null, retryAfter, ...(message ? { message } : {}) };
     }
 
@@ -406,7 +418,7 @@ async function tryParseRedirect(response: Response, signal?: AbortSignal): Promi
   const candidate = url.pathname === "/api/v2/context"
     ? url.searchParams.get("libraryId")
     : url.pathname;
-  if (!candidate || !LIBRARY_ID_RE.test(candidate)) return null;
+  if (!candidate || candidate.length > 500 || !LIBRARY_ID_RE.test(candidate)) return null;
   return { canonicalId: candidate };
 }
 
@@ -532,7 +544,7 @@ export async function fetchContext7Context(
           };
         }
       }
-      const message = body ? parseProviderError(202, body) : undefined;
+      const message = pendingReason(body);
       return {
         status: "pending",
         data: null,
