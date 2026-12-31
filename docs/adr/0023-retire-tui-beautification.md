@@ -2,6 +2,12 @@
 status: accepted
 ---
 
+> Note: [ADR-0025](0025-retire-anchored-editing.md) retires hash-anchored
+> editing, the anchored `read`/`write` overrides, parent built-ins, and the
+> Config V2 loader. This record's retirement of the display layer and themes
+> stays in force; its statements about anchored editing, parent built-ins,
+> and configuration are historical.
+
 # Retire the TUI beautification layer, themes, and display configuration
 
 pi-square grew a large presentation stack around a small set of model-callable
