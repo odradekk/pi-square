@@ -24,7 +24,7 @@ The redesign covers every renderer-owned operational surface:
 - Pi built-ins whose renderers are explicitly owned by pi-square;
 - third-party tools that explicitly opt in through the public display Adapter;
 - header, footer, extension status, todo widget, prompt manager, and display manager;
-- ask workflows, confirmation content, and SSH masked-input content.
+- ask workflows and confirmation content.
 
 It does not cover:
 
@@ -44,7 +44,7 @@ This is a presentation replacement, not a feature reduction. The redesign must p
 - responsive rendering, deterministic non-TTY and test behavior, and bounded output;
 - dark, light, and valid third-party theme support;
 - sanitization, secret redaction, privacy budgets, and protected security warnings;
-- existing focus, keyboard, cancellation, confirmation, secure-input, and manager state machines;
+- existing focus, keyboard, cancellation, confirmation, and manager state machines;
 - result replacement of the pending tool entry instead of rendering a second operational entry;
 - public display Adapter v1 and its opt-in ownership model.
 
@@ -112,7 +112,7 @@ Narrow layouts retain the existing compact, regular, and wide responsive tiers a
 
 ### Interactive workflow
 
-Ask, manager, todo, secure input, and similar workflows retain their existing interaction state machines and non-overlay behavior. Their presentation adopts the shared title, marker, badge, list, tree, spacing, and theme rules. Security warnings, destructive actions, masked input, review states, and confirmation choices remain strongly visible and cannot be hidden by display policy.
+Ask, manager, todo, and similar workflows retain their existing interaction state machines and non-overlay behavior. Their presentation adopts the shared title, marker, badge, list, tree, spacing, and theme rules. Security warnings, destructive actions, review states, and confirmation choices remain strongly visible and cannot be hidden by display policy.
 
 ## State model
 
@@ -191,7 +191,7 @@ Omissions use an English, dim message that distinguishes hidden source lines
 from additional rows introduced by wrapping.
 
 `resultMode: hidden` and `resultMode: summary` remain supported. Hidden policy
-never suppresses errors, confirmations, required actions, secret-input notices,
+never suppresses errors, confirmations, required actions,
 or security warnings. Expanded output remains bounded and sanitized.
 
 With `wordWrap: true`, content wraps within the attached-body width. With

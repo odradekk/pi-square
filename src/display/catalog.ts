@@ -107,12 +107,6 @@ export const DISPLAY_CATALOG: readonly DisplayToolCatalogEntry[] = Object.freeze
     family: "remote",
     description: "Retrieve library documentation via Context7",
   },
-  {
-    name: "ssh",
-    title: "SSH",
-    family: "remote",
-    description: "Execute commands on persistent SSH shells",
-  },
   // ── workflow ────────────────────────────────────────────────────
   {
     name: "todo",

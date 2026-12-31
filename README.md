@@ -8,7 +8,7 @@
 
 # pi-square
 
-`pi-square` is a unified extension package for Pi. It provides Prompt Manager, session tools, persistent SSH shells, web search and fetch, library documentation tools, a unified operational interface TUI, and PowerShell execution.
+`pi-square` is a unified extension package for Pi. It provides Prompt Manager, session tools, web search and fetch, library documentation tools, a unified operational interface TUI, and PowerShell execution.
 
 ## Installation
 
@@ -78,18 +78,6 @@ Calls and results use the shared operational interface renderer. Calls expose th
 pi-square ships no text-search or file-discovery tool and no vendored search binary: the `rg` and `fd` tools and their wrapper tools were retired in 11.0. Pi's own built-in `grep` and `find` tools are not registered, displayed, or configured by pi-square. Their availability is controlled by Pi itself — for example through `defaultTools` in Pi settings or `--exclude-tools` on the Pi command line — and pi-square does not hardcode a policy that disables them.
 
 When Pi enables them, Pi resolves the `rg` and `fd` executables itself: it uses its own tools directory, then `PATH`, and otherwise downloads the current release from GitHub on first use. Search is therefore unavailable in an environment that has neither executable and no network access to GitHub, including a session started with `PI_OFFLINE=1`, a restricted corporate proxy, and Android/Termux, where Pi never downloads. Install ripgrep and fd through the platform package manager in such an environment.
-
-## Persistent SSH shell
-
-The parent session exposes one `ssh` tool for bounded persistent remote POSIX shells. `connect` selects an agent-configured profile and allowlisted target, verifies its pinned OpenSSH SHA-256 host fingerprint, authenticates with an SSH agent or private-key file, and returns a session ID. `command` preserves the same remote shell's working directory, exported environment, and other shell state across calls. A session permits one foreground command at a time; `read`, `input`, `secret_input`, and `interrupt` continue a command that exceeds the bounded wait or pauses for input, while `close` and `list` manage the current connection set. Commands that invoke `exec` or `exit` can intentionally terminate that persistent shell, so avoid them when later calls must reuse the session or receive its completion marker.
-
-`input` is only for non-secret text. `secret_input` opens a dedicated masked TUI prompt and writes the submitted bytes once to the current channel; the value is never a tool argument or result and is not written to a pi-square log or artifact. Encrypted private keys use the same masked prompt during connection. Secret input is unavailable outside the interactive TUI. Agent forwarding and password login are disabled.
-
-Profiles and target fingerprints are accepted only from agent-level `config/pi-square.json`; a project layer containing `ssh` is rejected atomically. Selecting a non-default allowlisted target requires confirmation the first time that exact endpoint is used in each parent Pi session. Remote commands run without per-command confirmation after a session connects; the profile/target allowlist, pinned host verification, and alternate-target confirmation remain the authorization boundary. Unknown and changed host keys fail closed.
-
-Pi exposes only one extension confirmation selector at a time, so pi-square serializes its remaining SSH endpoint confirmations in FIFO order. Only the confirmation prompts are serialized; approved operations can continue concurrently.
-
-Connections live only for the current parent Pi session. The default limits are eight sessions globally, three per profile, and a 30-minute idle timeout; running foreground commands are not treated as idle. Handshake and transport errors remain contained within the SSH tool, and transport loss invalidates the session instead of silently reconnecting with lost shell state. Output uses a raw 256 KiB in-memory ring per session and 24,000-character cursor pages, reports expired cursors and truncation, and never spills remote output to local files. Model and TUI copies apply bounded single-line terminal semantics before removing remaining controls, so carriage-return, backspace, and erase-line progress refreshes retain only their latest visible state while newline-completed logs remain intact. Profile and session listings are also bounded. The first version supports direct connections and Bourne-compatible POSIX shells; full-screen TUI programs, SFTP/remote file tools, ProxyJump, proxies, port forwarding, arbitrary targets, and cross-Pi-session persistence are out of scope.
 
 ## Platform shell tools
 
@@ -167,7 +155,7 @@ This major release adds an explicit package export map for `.`, `./display`, and
 
 ## Configuration
 
-Non-secret settings live in `config/pi-square.json` at agent or project scope. Configuration V2 is strict. SSH profiles and both `anchoredEditing` settings are agent-only settings: a project configuration that supplies any of these fields is rejected as a whole.
+Non-secret settings live in `config/pi-square.json` at agent or project scope. Configuration V2 is strict. Both `anchoredEditing` settings are agent-only: a project configuration that supplies them is rejected as a whole.
 
 ```json
 {
@@ -203,39 +191,9 @@ Non-secret settings live in `config/pi-square.json` at agent or project scope. C
   "anchoredEditing": {
     "enabled": true,
     "autoRead": true
-  },
-  "ssh": {
-    "maxSessions": 8,
-    "profiles": [
-      {
-        "name": "development",
-        "defaultTarget": "primary",
-        "targets": [
-          {
-            "name": "primary",
-            "host": "dev.example.com",
-            "port": 22,
-            "username": "developer",
-            "fingerprints": [
-              "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-            ]
-          }
-        ],
-        "auth": {
-          "method": "agent"
-        },
-        "maxSessions": 3,
-        "idleTimeoutMinutes": 30,
-        "connectTimeoutMs": 20000,
-        "keepaliveIntervalMs": 15000,
-        "keepaliveCountMax": 3
-      }
-    ]
   }
 }
 ```
-
-Replace the sample fingerprint with the target's independently verified OpenSSH SHA-256 fingerprint. Agent authentication uses `auth.socket` when supplied, then `SSH_AUTH_SOCK`, with Pageant as the Windows fallback. Private-key authentication instead uses `{ "method": "privateKey", "privateKeyPath": "~/.ssh/id_ed25519" }`; key content and passphrases do not belong in configuration.
 
 ### Operational display
 
@@ -262,7 +220,7 @@ The complete [anchored-edit error-code table](src/anchored-edit/ERROR-CODES.md) 
 
 Display policy resolution is deliberately cross-axis: package defaults, agent defaults/family/tool, then project defaults/family/tool. Project scope therefore wins over every agent-level specificity. Families are `filesystem`, `execution`, `remote`, and `workflow`. `motion` accepts `full`, `reduced`, or `off`; `resultMode` accepts `hidden`, `summary`, or `preview`; `diffView` accepts `auto`, `split`, or `unified`. `wordWrap: true` wraps rows, previews, and evidence text to the terminal width; `wordWrap: false` preserves explicit logical lines and truncates each overwide line without continuation rows. `previewLines` is 1-80, `expandedMaxLines` is 0-20,000, `diffSplitMinWidth` is 70-240, and `diffCollapsedLines` is 4-240. Boolean and numeric bounds are validated at the layer boundary, tool names use a bounded stable identifier format, and `display.tools` accepts at most 128 entries. Use `/display` to inspect field-level provenance and stage safe writes instead of editing by hand.
 
-`footer.mode` is deprecated, ignored at runtime, and retained only so V2 files can be migrated through the `/display` review. V1 is no longer accepted. Migrate by deleting `footer` and the complete `statusline` object, changing `"version": 1` to `"version": 2`, and configuring the `display` section. The former SSH `confirmCommands` profile field is also no longer accepted; remove it because connected SSH sessions now run commands without per-command confirmation. Unknown fields reject that configuration layer rather than being ignored. Credentials and model definitions remain in Pi-owned `auth.json` and `models.json`.
+`footer.mode` is deprecated, ignored at runtime, and retained only so V2 files can be migrated through the `/display` review. V1 is no longer accepted. Migrate by deleting `footer` and the complete `statusline` object, changing `"version": 1` to `"version": 2`, and configuring the `display` section. Unknown fields reject that configuration layer rather than being ignored. Credentials and model definitions remain in Pi-owned `auth.json` and `models.json`.
 
 ## Development
 

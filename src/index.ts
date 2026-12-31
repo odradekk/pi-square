@@ -5,7 +5,6 @@ import registerAnchoredReplace from "./anchored-edit/workspace-replace";
 import registerAnchoredInsert from "./anchored-edit/workspace-insert";
 import registerBanner from "./banner";
 import { DEFAULT_CONFIG, loadConfig } from "./core/config";
-import { ConfirmationCoordinator } from "./core/confirmation";
 import { emitDiagnostics } from "./core/diagnostics";
 import registerDisplay, { DisplayController } from "./display";
 import registerDisplayBuiltins from "./display/builtins";
@@ -13,23 +12,19 @@ import registerFooter from "./footer";
 import registerNotifications from "./notifications";
 import registerPromptManager from "./prompt-manager";
 import registerShellTools from "./shell";
-import registerSshTool from "./ssh";
 import registerTodo from "./todo";
 import registerWebTools from "./web";
 
 export default function piSquare(pi: ExtensionAPI): void {
   const display = new DisplayController(DEFAULT_CONFIG);
-  const confirmations = new ConfirmationCoordinator();
 
   pi.on("session_start", async (_event, ctx) => {
-    confirmations.reset("Parent Pi session changed");
     const loaded = loadConfig(ctx.cwd);
     display.startSession(loaded.config, ctx);
     emitDiagnostics(ctx, loaded.diagnostics);
   });
 
   pi.on("session_shutdown", async () => {
-    confirmations.reset("Parent Pi session shutdown");
     display.dispose();
   });
 
@@ -72,7 +67,6 @@ export default function piSquare(pi: ExtensionAPI): void {
   registerWebTools(pi, () => display.runtime);
   registerFooter(pi);
   registerShellTools(pi, {}, () => display.runtime);
-  registerSshTool(pi, () => display.config, confirmations, () => display.runtime);
   registerBanner(pi, () => display.config);
   registerPromptManager(pi);
 }
