@@ -89,16 +89,10 @@ for (const [name, args, expected] of [
   assert.doesNotMatch(collapsedText, /model output/, `${name} collapsed hides the payload`);
   const expanded = decorated.renderResult(result, { expanded: true, isPartial: false }, theme, context(args, { expanded: true }));
   const expandedText = expanded.render(80).join("\n");
-  if (name === "web_search") {
-    // Web tools render structured result records; a visible structured section
-    // takes priority over the flat text preview, so the raw "model output"
-    // fallback does not render here.
-  } else {
-    assert.match(expandedText, /model output/);
-  }
-  if (name === "bash" || name === "pwsh") {
-    // Execution tools show the output content in expanded mode. Short
-    // commands do not get a Command section (C8/defect 45).
+  if (name !== "web_search") {
+    // Web tools render structured result records; execution tools show the
+    // output content in expanded mode. Short commands do not get a Command
+    // section (C8/defect 45), so the flat "model output" fallback renders.
     assert.match(expandedText, /model output/);
   }
 

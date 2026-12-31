@@ -547,14 +547,7 @@ export function createRemoteAdapter(
     ...base,
     describeCall(args, context) {
       const description = base.describeCall(args, context);
-      // Web tools carry no key=value metadata.
-      if (WEB_TOOLS.has(name)) {
-        return baseDescription(description, {
-          metadata: [],
-          sections: [],
-        });
-      }
-
+      // Remote tools carry no key=value metadata.
       return baseDescription(description, {
         metadata: [],
         sections: [],
