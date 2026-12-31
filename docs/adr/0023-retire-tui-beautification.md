@@ -7,6 +7,12 @@ status: accepted
 > Config V2 loader. This record's retirement of the display layer and themes
 > stays in force; its statements about anchored editing, parent built-ins,
 > and configuration are historical.
+>
+> Note: [ADR-0026](0026-retire-pwsh.md) retires the Windows `pwsh` tool and
+> `src/shell/`, so this record's `non-Windows bash` and `Windows shell tools`
+> retention statements are historical; shell tools belong to Pi on every
+> platform. This record's retirement of the display layer and themes stays in
+> force.
 
 # Retire the TUI beautification layer, themes, and display configuration
 
