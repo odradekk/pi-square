@@ -1,8 +1,13 @@
 ---
-status: accepted
+status: superseded by ADR-0025
 ---
 
 # One per-target operation boundary for anchored editing
+
+> Status note: [ADR-0025](0025-retire-anchored-editing.md) retires
+> hash-anchored editing and its per-target operation boundary completely.
+> No anchored store or lock is read, migrated, or deleted by the extension.
+> This file remains as the historical record of the boundary.
 
 ADR-0005 and ADR-0007 describe the anchored-edit feature whose persistence,
 read, replace, and write paths grew separately: replace entered Pi's

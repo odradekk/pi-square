@@ -19,6 +19,12 @@ status: accepted
 > statement for the confirmation coordinator: when SSH was retired, the
 > coordinator had no remaining production caller and was removed with it.
 > The rest of this record remains in force.
+>
+> Note: [ADR-0025](0025-retire-anchored-editing.md) retires hash-anchored
+> editing, its owner-scoped hash store, and the Config V2 loader, and removes
+> the safe-write primitives and workspace path helpers as zero-consumer
+> orphans. The Subagents retirement and the rest of this record remain in
+> force.
 
 pi-square retires the Subagents feature completely because its maintenance
 surface no longer justifies keeping a persistent delegated-execution stack and

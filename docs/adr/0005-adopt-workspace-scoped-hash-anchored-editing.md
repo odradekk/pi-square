@@ -1,8 +1,14 @@
 ---
-status: accepted
+status: superseded by ADR-0025
 ---
 
 # Adopt workspace-scoped hash-anchored editing
+
+> Status note: [ADR-0025](0025-retire-anchored-editing.md) retires
+> hash-anchored editing completely, together with the `replace` and `insert`
+> tools and the anchored `read`/`write` overrides. The extension no longer
+> reads, migrates, or deletes any anchored store. This file remains as the
+> historical record of the original decision.
 
 Pi's built-in `edit` tool finds an exact text fragment. It cannot identify a
 particular copy of repeated text, and it can silently overwrite an edited range

@@ -1,7 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import {
   formatSize,
-  type ExtensionAPI,
   type ToolDefinition,
   type TruncationResult,
 } from "@earendil-works/pi-coding-agent";
@@ -257,8 +256,4 @@ export function createPwshToolDefinition(
       }
     },
   };
-}
-
-export function registerPwshTool(pi: ExtensionAPI): void {
-  pi.registerTool(createPwshToolDefinition());
 }

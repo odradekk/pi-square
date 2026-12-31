@@ -9,6 +9,12 @@ status: accepted
 > executor seam, the package-path helpers, and the input-surface marker — were
 > removed by ADR-0019 when Subagents was retired. The Shadow Minds retirement
 > decision itself and the retained safe-write primitives remain in force.
+>
+> Note: [ADR-0025](0025-retire-anchored-editing.md) retires hash-anchored
+> editing, the anchored `read`/`write` overrides, and the Config V2 loader,
+> and removes the safe-write primitives and workspace path helpers as
+> zero-consumer orphans. The Shadow Minds retirement decision remains in
+> force.
 
 pi-square retires the Shadow Minds feature completely because its maintenance
 surface no longer justifies keeping an experimental, disabled-by-default
