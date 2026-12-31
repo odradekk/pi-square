@@ -379,10 +379,34 @@ test("202 Retry-After metadata is bounded independently of retry wait", async ()
   }
 });
 
-test("202 responses cancel unread bodies before returning pending", async () => {
-  let cancelled = false;
+test("202 responses read and surface the bounded provider reason", async () => {
+  const body = JSON.stringify({ error: "library_not_finalized", message: "Library /facebook/react is still processing" });
   const stream = new ReadableStream({
-    start(controller) { controller.enqueue(encoder.encode("ignored")); },
+    start(controller) { controller.enqueue(encoder.encode(body)); controller.close(); },
+  });
+  const mock = installMockFetch(() => new Response(stream, {
+    status: 202,
+    headers: { "Retry-After": "30" },
+  }));
+  try {
+    const result = await searchContext7Libraries(
+      { libraryName: "react", query: "hooks", fast: false },
+      "test-key",
+    );
+    assert.equal(result.status, "pending");
+    assert.equal(result.retryAfter, 30);
+    assert.match(result.message, /Context7 202: library_not_finalized: Library \/facebook\/react is still processing/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("oversized 202 provider bodies stay bounded and cancel the stream", async () => {
+  let cancelled = false;
+  const marker = "SHOULD_NOT_SURVIVE";
+  const huge = "x".repeat(32_000) + marker;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(encoder.encode(huge)); },
     cancel() { cancelled = true; },
   });
   const mock = installMockFetch(() => new Response(stream, {
@@ -396,6 +420,8 @@ test("202 responses cancel unread bodies before returning pending", async () => 
     );
     assert.equal(result.status, "pending");
     assert.equal(cancelled, true);
+    assert.ok(result.message.length < 12_000, "pending provider message must be bounded");
+    assert.doesNotMatch(result.message, /SHOULD_NOT_SURVIVE/);
   } finally {
     mock.restore();
   }
@@ -403,7 +429,7 @@ test("202 responses cancel unread bodies before returning pending", async () => 
 
 // === Retry behavior ===
 
-for (const status of [429, 500, 503, 504]) {
+for (const status of [429, 500, 502, 503, 504]) {
   test(`retry on ${status} succeeds on second call`, async () => {
     const mock = installMockFetch((_url, _init, i) => {
       if (i === 0) return retryableResponse(status, "0");
@@ -996,6 +1022,183 @@ test("network error on first call returns error", async () => {
     assert.equal(result.status, "error");
     // Network errors are not retried (only HTTP status codes are)
     assert.equal(mock.calls.length, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+// === Auth headers, optional key, params, timeout, errors ===
+
+test("anonymous requests omit Authorization and send Accept: application/json without Content-Type", async () => {
+  const mock = installMockFetch(() => contextOk());
+  try {
+    await fetchContext7Context(
+      { libraryId: "/facebook/react", query: "useState", fast: false },
+      null,
+    );
+    assert.equal(mock.calls[0].headers["Accept"], "application/json");
+    assert.equal(mock.calls[0].headers["Authorization"], undefined);
+    assert.equal(mock.calls[0].headers["Content-Type"], undefined);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("keyed requests send Accept and Authorization headers", async () => {
+  const mock = installMockFetch(() => searchOk([]));
+  try {
+    await searchContext7Libraries(
+      { libraryName: "nextjs", query: "app router", fast: false },
+      "test-key",
+    );
+    assert.equal(mock.calls[0].headers["Accept"], "application/json");
+    assert.equal(mock.calls[0].headers["Authorization"], "Bearer test-key");
+    assert.equal(mock.calls[0].headers["Content-Type"], undefined);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("context forwards version and language query parameters only when set", async () => {
+  const mock = installMockFetch(() => contextOk());
+  try {
+    await fetchContext7Context(
+      { libraryId: "/vercel/next.js", query: "app router", fast: false, version: "15", language: "TypeScript" },
+      null,
+    );
+    const withParams = new URL(mock.calls[0].url);
+    assert.equal(withParams.searchParams.get("version"), "15");
+    assert.equal(withParams.searchParams.get("language"), "TypeScript");
+
+    await fetchContext7Context(
+      { libraryId: "/vercel/next.js", query: "app router", fast: false },
+      null,
+    );
+    const withoutParams = new URL(mock.calls[1].url);
+    assert.equal(withoutParams.searchParams.has("version"), false);
+    assert.equal(withoutParams.searchParams.has("language"), false);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("search never forwards version or language parameters", async () => {
+  const mock = installMockFetch(() => searchOk([]));
+  try {
+    await searchContext7Libraries(
+      { libraryName: "Next.js", query: "app router", fast: false },
+      null,
+    );
+    const url = new URL(mock.calls[0].url);
+    assert.equal(url.searchParams.has("version"), false);
+    assert.equal(url.searchParams.has("language"), false);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("context 202 surfaces the provider reason", async () => {
+  const mock = installMockFetch(() =>
+    jsonResponse(202, { error: "library_not_finalized", message: "Library is not finalized" }, { "Retry-After": "25" }),
+  );
+  try {
+    const result = await fetchContext7Context(
+      { libraryId: "/facebook/react", query: "useState", fast: false },
+      null,
+    );
+    assert.equal(result.status, "pending");
+    assert.equal(result.retryAfter, 25);
+    assert.match(result.message, /Context7 202: library_not_finalized: Library is not finalized/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("anonymous 429 failure appends API key guidance while keyed 429 keeps provider wording", async () => {
+  const anonymousMock = installMockFetch(() => retryableResponse(429, "0"));
+  try {
+    const result = await searchContext7Libraries(
+      { libraryName: "react", query: "hooks", fast: false },
+      null,
+    );
+    assert.equal(result.status, "error");
+    assert.equal(anonymousMock.calls.length, 2, "one retry then terminal failure");
+    assert.match(result.error, /Context7 429: rate_limited: Rate limited/);
+    assert.match(result.error, /Set CONTEXT7_API_KEY \(create a free key at https:\/\/context7\.com\/dashboard\) for higher rate limits\./);
+  } finally {
+    anonymousMock.restore();
+  }
+
+  const keyedMock = installMockFetch(() => retryableResponse(429, "0"));
+  try {
+    const result = await fetchContext7Context(
+      { libraryId: "/facebook/react", query: "useState", fast: false },
+      "test-key",
+    );
+    assert.equal(result.status, "error");
+    assert.match(result.error, /Context7 429: rate_limited: Rate limited/);
+    assert.doesNotMatch(result.error, /Set CONTEXT7_API_KEY/);
+  } finally {
+    keyedMock.restore();
+  }
+});
+
+test("context 404 returns provider error text and parsed error data", async () => {
+  const mock = installMockFetch(() =>
+    jsonResponse(404, {
+      error: "library_not_found",
+      message: "Library not found",
+      version: { requested: "15", served: null, status: "unverified" },
+    }),
+  );
+  try {
+    const result = await fetchContext7Context(
+      { libraryId: "/missing/lib", query: "useState", fast: false },
+      null,
+    );
+    assert.equal(result.status, "error");
+    assert.match(result.error, /Context7 404: library_not_found: Library not found/);
+    assert.deepEqual(result.errorData.version, { requested: "15", served: null, status: "unverified" });
+  } finally {
+    mock.restore();
+  }
+});
+
+test("request timeout returns a clear timeout error without waiting for the provider", async () => {
+  // AbortSignal.timeout() uses an unref'd timer; keep the mocked loop alive.
+  const keepAlive = setTimeout(() => {}, 1_000);
+  const mock = installMockFetch((_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason ?? new DOMException("Aborted", "AbortError")), { once: true });
+  }));
+  try {
+    const result = await searchContext7Libraries(
+      { libraryName: "react", query: "hooks", fast: false },
+      null,
+      undefined,
+      { timeoutMs: 25 },
+    );
+    assert.equal(result.status, "error");
+    assert.match(result.error, /timed out after 25 ms/);
+  } finally {
+    clearTimeout(keepAlive);
+    mock.restore();
+  }
+});
+
+test("caller abort propagates AbortError even when the request timeout is configured", async () => {
+  const controller = new AbortController();
+  const mock = installMockFetch((_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+  }));
+  try {
+    const promise = fetchContext7Context(
+      { libraryId: "/facebook/react", query: "useState", fast: false },
+      null,
+      controller.signal,
+      { timeoutMs: 60_000 },
+    );
+    setTimeout(() => controller.abort(), 10);
+    await assert.rejects(promise, (error) => error?.name === "AbortError");
   } finally {
     mock.restore();
   }

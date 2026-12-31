@@ -1,11 +1,13 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { searchContext7Libraries, resolveContext7ApiKey } from "../clients/context7";
 import { isAbortError } from "../shared/errors";
 import {
   CONTEXT7_LIBRARY_SEARCH_DETAILS_CAP,
   CONTEXT7_LIBRARY_SEARCH_MARKDOWN_CAP,
+  CONTEXT7_MODES,
   DEFAULT_LIBRARY_SEARCH_LIMIT,
   MAX_LIBRARY_SEARCH_LIMIT,
   MIN_LIBRARY_SEARCH_LIMIT,
@@ -28,6 +30,10 @@ function isNonNegativeNumber(value: unknown): value is number {
 
 function stripControls(text: string): string {
   return stripVTControlCharacters(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+}
+
+function singleLine(text: string): string {
+  return stripControls(text).replace(/\s+/g, " ").trim();
 }
 
 function inlineText(text: string): string {
@@ -91,21 +97,35 @@ function normalizeCandidate(raw: unknown, rank: number): LibrarySearchCandidateD
 
 // === Serialization for cap checking ===
 
+const MAX_VERSIONS_DISPLAYED = 10;
+const SEARCH_FILTER_NOTE = "Note: results are filtered by your teamspace library policies.";
+
+function reputationLabel(trustScore: number): string {
+  if (trustScore >= 7) return "High";
+  if (trustScore >= 4) return "Medium";
+  if (trustScore > 0) return "Low";
+  return "Unknown";
+}
+
+function versionsLine(versions: string[]): string {
+  const shown = versions.slice(0, MAX_VERSIONS_DISPLAYED).join(", ");
+  const hidden = versions.length - MAX_VERSIONS_DISPLAYED;
+  return hidden > 0 ? `${shown} (+${hidden} more)` : shown;
+}
+
 function candidateMarkdown(candidate: LibrarySearchCandidateDetail): string {
-  const lines = [`[${candidate.rank}] ${inlineText(candidate.title)}`, `    ${inlineText(candidate.id)}`];
-  if (candidate.description) {
-    for (const line of stripControls(candidate.description).split(/\r?\n/)) lines.push(`    ${line}`);
-  }
-  if (candidate.branch) lines.push(`    branch: ${candidate.branch}`);
-  if (candidate.lastUpdateDate) lines.push(`    updated: ${candidate.lastUpdateDate}`);
-  if (candidate.state) lines.push(`    state: ${candidate.state}`);
-  if (candidate.totalTokens !== undefined) lines.push(`    tokens: ${candidate.totalTokens}`);
-  if (candidate.totalSnippets !== undefined) lines.push(`    snippets: ${candidate.totalSnippets}`);
-  if (candidate.stars !== undefined) lines.push(`    stars: ${candidate.stars}`);
-  if (candidate.trustScore !== undefined) lines.push(`    trust: ${candidate.trustScore}`);
-  if (candidate.benchmarkScore !== undefined) lines.push(`    benchmark: ${candidate.benchmarkScore}`);
-  if (candidate.versions?.length) lines.push(`    versions: ${candidate.versions.join(", ")}`);
-  if (candidate.source) lines.push(`    source: ${candidate.source}`);
+  const lines = [`[${candidate.rank}] ${singleLine(candidate.title)}`, `    ID: ${candidate.id}`];
+  const description = candidate.description ? singleLine(candidate.description) : "";
+  if (description) lines.push(`    ${description}`);
+
+  const metadata: string[] = [];
+  if (candidate.totalSnippets !== undefined) metadata.push(`Snippets: ${candidate.totalSnippets}`);
+  if (candidate.trustScore !== undefined) metadata.push(`Reputation: ${reputationLabel(candidate.trustScore)}`);
+  if (candidate.benchmarkScore !== undefined && candidate.benchmarkScore > 0) metadata.push(`Benchmark: ${candidate.benchmarkScore}`);
+  if (metadata.length) lines.push(`    ${metadata.join(" · ")}`);
+
+  if (candidate.versions?.length) lines.push(`    Versions: ${versionsLine(candidate.versions)}`);
+  if (candidate.source) lines.push(`    Source: ${candidate.source}`);
   return lines.join("\n");
 }
 
@@ -116,16 +136,15 @@ export function createLibrarySearchToolDefinition() {
     name: "library_search" as const,
     label: "Library search",
     description:
-      "Search library documentation via Context7. Provide a library name and a query describing what you need. Returns ranked library candidates with IDs, descriptions, and metadata. Pass the returned ID to library_docs to retrieve specific documentation.",
-    promptSnippet: "Use library_search to discover libraries and frameworks. Returns ranked candidates with Context7 IDs for use with library_docs.",
+      "Search library documentation via Context7. Provide a library name in its official spelling (e.g. 'react', 'Next.js', 'FastAPI') and a query focused on a single concept that contains no secrets or credentials. Returns ranked library candidates with IDs, descriptions, and metadata. Unless the user gave an exact /org/repo ID, search first, then pass the returned ID to library_docs.",
+    promptSnippet: "Use library_search to discover libraries and frameworks when no exact /org/repo ID is known. Returns ranked candidates with Context7 IDs for library_docs.",
     parameters: Type.Object({
-      libraryName: Type.String({ description: "Library or framework name (e.g. 'react', 'nextjs', 'fastapi')", minLength: 1, maxLength: 500 }),
-      query: Type.String({ description: "What you want to find (e.g. 'how to create a context provider')", minLength: 1, maxLength: 500 }),
+      libraryName: Type.String({ description: "Library or framework name in official spelling (e.g. 'react', 'Next.js', 'fastapi')", minLength: 1, maxLength: 500 }),
+      query: Type.String({ description: "What you want to find, focused on a single concept and containing no secrets (e.g. 'how to create a context provider')", minLength: 1, maxLength: 500 }),
       mode: Type.Optional(
-        Type.Union(
-          [Type.Literal("quality"), Type.Literal("fast")],
-          { description: "quality (default) uses LLM reranking; fast returns vector-search results with lower latency" },
-        ),
+        StringEnum(CONTEXT7_MODES, {
+          description: "quality (default) uses LLM reranking; fast returns vector-search results with lower latency",
+        }),
       ),
       limit: Type.Optional(
         Type.Integer({ minimum: MIN_LIBRARY_SEARCH_LIMIT, maximum: MAX_LIBRARY_SEARCH_LIMIT, default: DEFAULT_LIBRARY_SEARCH_LIMIT, description: `Maximum candidates to return (default: ${DEFAULT_LIBRARY_SEARCH_LIMIT})` }),
@@ -157,12 +176,6 @@ export function createLibrarySearchToolDefinition() {
       if (!query || query.length > 500) return errorResult("Invalid query", "query must be a non-empty string of 1-500 characters.");
 
       const apiKey = resolveContext7ApiKey();
-      if (!apiKey) {
-        return errorResult(
-          "Missing CONTEXT7_API_KEY",
-          "Missing CONTEXT7_API_KEY. Set the environment variable or add a `context7` key to agent/auth.json.",
-        );
-      }
 
       onUpdate?.({
         content: [{ type: "text" as const, text: "Searching libraries..." }],
@@ -179,8 +192,9 @@ export function createLibrarySearchToolDefinition() {
 
       if (result.status === "error") return errorResult(result.error ?? "Context7 search failed");
       if (result.status === "pending") {
+        const pendingMessage = result.message ? ` ${result.message}` : "";
         return {
-          content: [{ type: "text" as const, text: `Library search pending. Retry in ${result.retryAfter ?? 30}s.` }],
+          content: [{ type: "text" as const, text: `Library search pending. Retry in ${result.retryAfter ?? 30}s.${pendingMessage}` }],
           details: details("pending", emptyCounts(), { retryAfter: result.retryAfter }),
         };
       }
@@ -206,6 +220,11 @@ export function createLibrarySearchToolDefinition() {
         omitted: rawResults.length,
       };
       const detailsBaseLength = JSON.stringify(details("ready", maxCounts, { searchFilterApplied })).length;
+      const filterNote = searchFilterApplied === true ? SEARCH_FILTER_NOTE : "";
+      const extrasReserve = (summaryReserveChars: number) => {
+        const extraSections = (filterNote ? 1 : 0) + (summaryReserveChars ? 1 : 0);
+        return (filterNote ? filterNote.length : 0) + summaryReserveChars + extraSections * 2;
+      };
 
       const runSelection = (summaryReserveChars: number) => {
         const counts = emptyCounts();
@@ -237,8 +256,7 @@ export function createLibrarySearchToolDefinition() {
           const proposedMarkdownChars = selectedMarkdownChars
             + (selected.length ? 2 : 0)
             + markdown.length;
-          const charsWithSummary = proposedMarkdownChars
-            + (summaryReserveChars ? summaryReserveChars + 2 : 0);
+          const charsWithSummary = proposedMarkdownChars + extrasReserve(summaryReserveChars);
           const detailDelta = detailLength + (selected.length ? 1 : 0);
           if (charsWithSummary > CONTEXT7_LIBRARY_SEARCH_MARKDOWN_CAP
             || detailsBaseLength + selectedDetailsDelta + detailDelta > CONTEXT7_LIBRARY_SEARCH_DETAILS_CAP) {
@@ -267,7 +285,8 @@ export function createLibrarySearchToolDefinition() {
         const sections = selection.selected.map((item) => item.markdown);
         const summary = omissionSummary(selection);
         if (summary) sections.push(summary);
-        return sections.join("\n\n") || "No libraries found.";
+        const body = sections.join("\n\n") || "No libraries found.";
+        return filterNote ? `${filterNote}\n\n${body}` : body;
       };
       const readyDetails = (selection: ReturnType<typeof runSelection>) => details("ready", selection.counts, {
         candidates: selection.selected.map((item) => item.candidate),

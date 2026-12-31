@@ -242,6 +242,9 @@ export const CONTEXT7_RETRY_WAIT_CAP_MS = 5_000;
 export const CONTEXT7_ERROR_BODY_CAP = 8 * 1024;
 export const CONTEXT7_RETRY_AFTER_METADATA_CAP_SECONDS = 86_400;
 export const CONTEXT7_MAX_REQUESTS = 3;
+export const CONTEXT7_REQUEST_TIMEOUT_MS = 60_000;
+export const CONTEXT7_VERSION_MAX_LENGTH = 100;
+export const CONTEXT7_LANGUAGE_MAX_LENGTH = 40;
 
 export const DEFAULT_LIBRARY_SEARCH_LIMIT = 5;
 export const MIN_LIBRARY_SEARCH_LIMIT = 1;
@@ -255,8 +258,10 @@ export const CONTEXT7_LIBRARY_ID_PATTERN = "^\\/[^\/]+\/[^\/]+([\\/@][^\/]+)?$";
 
 // === Context7 mode and kind types ===
 
-export type Context7Mode = "quality" | "fast";
-export type Context7Kind = "all" | "code" | "info";
+export const CONTEXT7_MODES = ["quality", "fast"] as const;
+export type Context7Mode = typeof CONTEXT7_MODES[number];
+export const CONTEXT7_KINDS = ["all", "code", "info"] as const;
+export type Context7Kind = typeof CONTEXT7_KINDS[number];
 export type Context7Status = "ready" | "pending" | "error";
 
 // === Context7 client result types ===
@@ -265,6 +270,8 @@ export interface Context7SearchResult {
   status: Context7Status;
   data: unknown;
   retryAfter?: number;
+  /** Bounded provider message carried by a 202 pending response. */
+  message?: string;
   error?: string;
 }
 
@@ -274,7 +281,20 @@ export interface Context7ContextResult {
   redirected: boolean;
   finalLibraryId: string;
   retryAfter?: number;
+  /** Bounded provider message carried by a 202 pending response. */
+  message?: string;
+  /** Parsed provider JSON error body, when one was readable. */
+  errorData?: Record<string, unknown>;
   error?: string;
+}
+
+export interface Context7VersionDetail {
+  libraryId?: string;
+  requested?: string;
+  served?: string | null;
+  status?: "verified" | "unverified";
+  currentVersion?: string;
+  noMatchIn?: string;
 }
 
 // === Context7 library_search tool detail types ===
@@ -333,6 +353,7 @@ export interface LibraryDocsCodeSnippetDetail {
   source?: string;
   pageTitle?: string;
   tokens: number;
+  rank?: number;
   codeList: LibraryDocsCodeItemDetail[];
 }
 
@@ -340,9 +361,9 @@ export interface LibraryDocsInfoSnippetDetail {
   source?: string;
   breadcrumb?: string;
   tokens: number;
+  rank?: number;
   content: string;
 }
-
 export interface LibraryDocsKindCounts {
   received: number;
   invalid: number;
@@ -361,6 +382,9 @@ export interface LibraryDocsDetails {
   kind: Context7Kind;
   mode: Context7Mode;
   maxTokens: number;
+  requestedVersion?: string;
+  language?: string;
+  version?: Context7VersionDetail;
   rules: Record<string, unknown> | null;
   rulesOmitted: boolean;
   codeSnippets: LibraryDocsCodeSnippetDetail[];

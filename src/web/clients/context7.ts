@@ -8,6 +8,7 @@ import {
   CONTEXT7_MAX_REQUESTS,
   CONTEXT7_ORIGIN,
   CONTEXT7_RAW_CAP,
+  CONTEXT7_REQUEST_TIMEOUT_MS,
   CONTEXT7_RETRY_WAIT_CAP_MS,
   CONTEXT7_RETRY_AFTER_METADATA_CAP_SECONDS,
   type Context7ContextResult,
@@ -109,6 +110,28 @@ function parseProviderError(status: number, body: string): string {
   }
 }
 
+const RATE_LIMIT_HINT = "Set CONTEXT7_API_KEY (create a free key at https://context7.com/dashboard) for higher rate limits.";
+
+function providerError(status: number, body: string, apiKey: string | null): string {
+  const base = parseProviderError(status, body);
+  if (status === 429 && !apiKey) {
+    return `${base.replace(/[.\s]+$/, "")}. ${RATE_LIMIT_HINT}`;
+  }
+  return base;
+}
+
+function parseErrorData(body: string): Record<string, unknown> | undefined {
+  if (!body) return undefined;
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function readErrorBody(response: Response, signal?: AbortSignal): Promise<string> {
   try {
     return await readBoundedText(response, CONTEXT7_ERROR_BODY_CAP, signal, true);
@@ -182,18 +205,42 @@ async function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-// === Constants ===
-
-const RETRY_STATUSES = new Set([429, 500, 503, 504]);
-const LIBRARY_ID_RE = new RegExp(CONTEXT7_LIBRARY_ID_PATTERN);
-
 // === Request helpers ===
 
-function buildHeaders(apiKey: string): Record<string, string> {
-  return {
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
-  };
+const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
+const LIBRARY_ID_RE = new RegExp(CONTEXT7_LIBRARY_ID_PATTERN);
+
+export interface Context7RequestOptions {
+  /** Per-request timeout budget in milliseconds; defaults to CONTEXT7_REQUEST_TIMEOUT_MS. */
+  timeoutMs?: number;
+}
+
+interface RequestAttempt {
+  external: AbortSignal | undefined;
+  timeout: AbortSignal;
+  signal: AbortSignal;
+  timeoutMs: number;
+}
+
+function startAttempt(external: AbortSignal | undefined, timeoutMs: number): RequestAttempt {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return { external, timeout, signal: external ? AbortSignal.any([external, timeout]) : timeout, timeoutMs };
+}
+
+function timeoutError(attempt: RequestAttempt): string {
+  return `Context7: request timed out after ${attempt.timeoutMs} ms`;
+}
+
+function abortKind(attempt: RequestAttempt, error: unknown): "caller" | "timeout" | null {
+  if (attempt.external?.aborted) return "caller";
+  if (attempt.timeout.aborted) return "timeout";
+  return isAbortError(error) ? "caller" : null;
+}
+
+function buildHeaders(apiKey: string | null): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return headers;
 }
 
 function buildSearchUrl(libraryName: string, query: string, fast: boolean): string {
@@ -205,13 +252,21 @@ function buildSearchUrl(libraryName: string, query: string, fast: boolean): stri
   return `${CONTEXT7_API_BASE}/libs/search?${params}`;
 }
 
-function buildContextUrl(libraryId: string, query: string, fast: boolean): string {
+function buildContextUrl(
+  libraryId: string,
+  query: string,
+  fast: boolean,
+  version?: string,
+  language?: string,
+): string {
   const params = new URLSearchParams({
     libraryId,
     query,
     type: "json",
     fast: String(fast),
   });
+  if (version) params.set("version", version);
+  if (language) params.set("language", language);
   return `${CONTEXT7_API_BASE}/context?${params}`;
 }
 
@@ -219,11 +274,13 @@ function buildContextUrl(libraryId: string, query: string, fast: boolean): strin
 
 export async function searchContext7Libraries(
   params: { libraryName: string; query: string; fast: boolean },
-  apiKey: string,
+  apiKey: string | null,
   signal?: AbortSignal,
+  options?: Context7RequestOptions,
 ): Promise<Context7SearchResult> {
   const url = buildSearchUrl(params.libraryName, params.query, params.fast);
   const headers = buildHeaders(apiKey);
+  const timeoutMs = options?.timeoutMs ?? CONTEXT7_REQUEST_TIMEOUT_MS;
 
   let requestsUsed = 0;
   let retried = false;
@@ -235,39 +292,56 @@ export async function searchContext7Libraries(
     }
     requestsUsed++;
 
+    const attempt = startAttempt(signal, timeoutMs);
     let response: Response;
     try {
-      response = await fetch(url, { headers, signal, redirect: "manual" });
+      response = await fetch(url, { headers, signal: attempt.signal, redirect: "manual" });
     } catch (error) {
-      if (isAbortError(error)) throw error;
+      const kind = abortKind(attempt, error);
+      if (kind === "caller") throw abortError();
+      if (kind === "timeout") return { status: "error", data: null, error: timeoutError(attempt) };
       return { status: "error", data: null, error: `Context7: ${stripControls(errorMessage(error))}` };
     }
-    if (signal?.aborted) {
-      await discardBody(response, signal);
+    if (attempt.external?.aborted || attempt.timeout.aborted) {
+      try {
+        await discardBody(response, attempt.signal);
+      } catch {}
+      if (attempt.external?.aborted) throw abortError();
+      return { status: "error", data: null, error: timeoutError(attempt) };
     }
 
     if (response.status === 200) {
       try {
-        const data = await readBoundedJson(response, signal);
+        const data = await readBoundedJson(response, attempt.signal);
         return { status: "ready", data };
       } catch (error) {
-        if (isAbortError(error)) throw error;
+        const kind = abortKind(attempt, error);
+        if (kind === "caller") throw abortError();
+        if (kind === "timeout") return { status: "error", data: null, error: timeoutError(attempt) };
         return { status: "error", data: null, error: stripControls(errorMessage(error)) };
       }
     }
 
     if (response.status === 202) {
       const retryAfter = parseRetryAfterSeconds(response.headers.get("Retry-After"));
-      await discardBody(response, signal);
-      return { status: "pending", data: null, retryAfter };
+      let body = "";
+      try {
+        body = await readErrorBody(response, attempt.signal);
+      } catch (error) {
+        const kind = abortKind(attempt, error);
+        if (kind === "caller") throw abortError();
+        if (kind === "timeout") return { status: "error", data: null, error: timeoutError(attempt) };
+      }
+      const message = body ? parseProviderError(202, body) : undefined;
+      return { status: "pending", data: null, retryAfter, ...(message ? { message } : {}) };
     }
 
     if (RETRY_STATUSES.has(response.status) && !retried) {
       retried = true;
       const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
-      await discardBody(response, signal);
+      await discardBody(response, attempt.external);
       try {
-        await delay(waitMs, signal);
+        await delay(waitMs, attempt.external);
       } catch (error) {
         if (isAbortError(error)) throw error;
       }
@@ -275,8 +349,15 @@ export async function searchContext7Libraries(
     }
 
     // Non-retryable error
-    const body = await readErrorBody(response, signal);
-    return { status: "error", data: null, error: parseProviderError(response.status, body) };
+    let body = "";
+    try {
+      body = await readErrorBody(response, attempt.signal);
+    } catch (error) {
+      const kind = abortKind(attempt, error);
+      if (kind === "caller") throw abortError();
+      if (kind === "timeout") return { status: "error", data: null, error: timeoutError(attempt) };
+    }
+    return { status: "error", data: null, error: providerError(response.status, body, apiKey) };
   }
 }
 
@@ -330,14 +411,18 @@ async function tryParseRedirect(response: Response, signal?: AbortSignal): Promi
 }
 
 export async function fetchContext7Context(
-  params: { libraryId: string; query: string; fast: boolean },
-  apiKey: string,
+  params: { libraryId: string; query: string; fast: boolean; version?: string; language?: string },
+  apiKey: string | null,
   signal?: AbortSignal,
+  options?: Context7RequestOptions,
 ): Promise<Context7ContextResult> {
   let currentLibraryId = params.libraryId;
   const headers = buildHeaders(apiKey);
   const query = params.query;
   const fast = params.fast;
+  const version = params.version;
+  const language = params.language;
+  const timeoutMs = options?.timeoutMs ?? CONTEXT7_REQUEST_TIMEOUT_MS;
 
   let requestsUsed = 0;
   let retried = false;
@@ -358,13 +443,24 @@ export async function fetchContext7Context(
     }
     requestsUsed++;
 
-    const url = buildContextUrl(currentLibraryId, query, fast);
+    const attempt = startAttempt(signal, timeoutMs);
+    const url = buildContextUrl(currentLibraryId, query, fast, version, language);
 
     let response: Response;
     try {
-      response = await fetch(url, { headers, signal, redirect: "manual" });
+      response = await fetch(url, { headers, signal: attempt.signal, redirect: "manual" });
     } catch (error) {
-      if (isAbortError(error)) throw error;
+      const kind = abortKind(attempt, error);
+      if (kind === "caller") throw abortError();
+      if (kind === "timeout") {
+        return {
+          status: "error",
+          data: null,
+          redirected,
+          finalLibraryId: currentLibraryId,
+          error: timeoutError(attempt),
+        };
+      }
       return {
         status: "error",
         data: null,
@@ -373,13 +469,23 @@ export async function fetchContext7Context(
         error: `Context7: ${stripControls(errorMessage(error))}`,
       };
     }
-    if (signal?.aborted) {
-      await discardBody(response, signal);
+    if (attempt.external?.aborted || attempt.timeout.aborted) {
+      try {
+        await discardBody(response, attempt.signal);
+      } catch {}
+      if (attempt.external?.aborted) throw abortError();
+      return {
+        status: "error",
+        data: null,
+        redirected,
+        finalLibraryId: currentLibraryId,
+        error: timeoutError(attempt),
+      };
     }
 
     if (response.status === 200) {
       try {
-        const data = await readBoundedJson(response, signal);
+        const data = await readBoundedJson(response, attempt.signal);
         return {
           status: "ready",
           data,
@@ -387,7 +493,17 @@ export async function fetchContext7Context(
           finalLibraryId: currentLibraryId,
         };
       } catch (error) {
-        if (isAbortError(error)) throw error;
+        const kind = abortKind(attempt, error);
+        if (kind === "caller") throw abortError();
+        if (kind === "timeout") {
+          return {
+            status: "error",
+            data: null,
+            redirected,
+            finalLibraryId: currentLibraryId,
+            error: timeoutError(attempt),
+          };
+        }
         return {
           status: "error",
           data: null,
@@ -400,18 +516,51 @@ export async function fetchContext7Context(
 
     if (response.status === 202) {
       const retryAfter = parseRetryAfterSeconds(response.headers.get("Retry-After"));
-      await discardBody(response, signal);
+      let body = "";
+      try {
+        body = await readErrorBody(response, attempt.signal);
+      } catch (error) {
+        const kind = abortKind(attempt, error);
+        if (kind === "caller") throw abortError();
+        if (kind === "timeout") {
+          return {
+            status: "error",
+            data: null,
+            redirected,
+            finalLibraryId: currentLibraryId,
+            error: timeoutError(attempt),
+          };
+        }
+      }
+      const message = body ? parseProviderError(202, body) : undefined;
       return {
         status: "pending",
         data: null,
         redirected,
         finalLibraryId: currentLibraryId,
         retryAfter,
+        ...(message ? { message } : {}),
       };
     }
 
     if (response.status === 301 && !redirectUsed) {
-      const redirect = await tryParseRedirect(response, signal);
+      let redirect: RedirectInfo | null;
+      try {
+        redirect = await tryParseRedirect(response, attempt.signal);
+      } catch (error) {
+        const kind = abortKind(attempt, error);
+        if (kind === "caller") throw abortError();
+        if (kind === "timeout") {
+          return {
+            status: "error",
+            data: null,
+            redirected,
+            finalLibraryId: currentLibraryId,
+            error: timeoutError(attempt),
+          };
+        }
+        throw error;
+      }
       if (!redirect) {
         return {
           status: "error",
@@ -428,7 +577,7 @@ export async function fetchContext7Context(
     }
 
     if (response.status === 301 && redirectUsed) {
-      await discardBody(response, signal);
+      await discardBody(response, attempt.external);
       return {
         status: "error",
         data: null,
@@ -441,9 +590,9 @@ export async function fetchContext7Context(
     if (RETRY_STATUSES.has(response.status) && !retried) {
       retried = true;
       const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
-      await discardBody(response, signal);
+      await discardBody(response, attempt.external);
       try {
-        await delay(waitMs, signal);
+        await delay(waitMs, attempt.external);
       } catch (error) {
         if (isAbortError(error)) throw error;
       }
@@ -451,14 +600,31 @@ export async function fetchContext7Context(
     }
 
     // Non-retryable error
-    const body = await readErrorBody(response, signal);
-    lastError = parseProviderError(response.status, body);
+    let body = "";
+    try {
+      body = await readErrorBody(response, attempt.signal);
+    } catch (error) {
+      const kind = abortKind(attempt, error);
+      if (kind === "caller") throw abortError();
+      if (kind === "timeout") {
+        return {
+          status: "error",
+          data: null,
+          redirected,
+          finalLibraryId: currentLibraryId,
+          error: timeoutError(attempt),
+        };
+      }
+    }
+    lastError = providerError(response.status, body, apiKey);
+    const errorData = parseErrorData(body);
     return {
       status: "error",
       data: null,
       redirected,
       finalLibraryId: currentLibraryId,
       error: lastError,
+      ...(errorData ? { errorData } : {}),
     };
   }
 }
