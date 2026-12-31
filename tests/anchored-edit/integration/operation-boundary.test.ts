@@ -62,7 +62,7 @@ async function servedFor(store: HashStoreHandle, path: string, content: string):
   return lookup !== undefined && "served" in lookup ? lookup.served : undefined;
 }
 
-/** The live parent anchored read exactly as `src/display/builtins.ts`
+/** The live parent anchored read exactly as `src/anchored-edit/parent-builtins.ts`
  *  composes it (native path authority, session-resolved store). */
 async function anchoredReadOf(cwd: string, ctx: unknown) {
   const { createReadToolDefinition } = await import("@earendil-works/pi-coding-agent");

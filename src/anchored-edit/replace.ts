@@ -60,8 +60,8 @@ export type ReplaceDetails = {
   metrics?: RMetrics;
   status?: "warning";
   errorCode?: string;
-  /** Structured warnings from the executor; the model result and operational
-   *  display consume this instead of parsing rendered prose. */
+  /** Structured warnings from the executor; the model result and presentation
+   *  consume this instead of parsing rendered prose. */
   warnings?: string[];
 };
 

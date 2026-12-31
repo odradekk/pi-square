@@ -10,7 +10,6 @@ export type TodoAction =
   | "list";
 
 export type TodoStatus = "pending" | "in_progress" | "completed";
-export type TodoWidgetState = "shown" | "cleared" | "unavailable";
 
 export interface TodoInputItem {
   id?: string;
@@ -59,7 +58,6 @@ export interface TodoDetails {
   title: string;
   counts: TodoCounts;
   currentId?: string;
-  widget: TodoWidgetState;
   items: TodoItem[];
   error?: TodoError;
 }

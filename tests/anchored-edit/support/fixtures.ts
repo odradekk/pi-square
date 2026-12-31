@@ -248,7 +248,7 @@ export function makeFakePiRegistry() {
 }
 
 /** The live parent anchored read: Pi's read factory wrapped by the shared
- * anchor transform and guard, exactly as `src/display/builtins.ts` composes it
+ * anchor transform and guard, exactly as `src/anchored-edit/parent-builtins.ts` composes it
  * (native path authority, session-resolved store). */
 function anchoredReadDefinition(cwd: string) {
   return withAnchoredReadTransform(
@@ -307,7 +307,7 @@ export async function makeTag(content: string, line: number): Promise<{ hash: st
 }
 
 /** Composes the parent anchored write exactly as `src/index.ts` and
- * `src/display/builtins.ts` wire it (#264): Pi's public write factory with the
+ * `src/anchored-edit/parent-builtins.ts` wire it (#264): Pi's public write factory with the
  * anchored write operation injected, plus the tool_call/tool_result appendix
  * presentation handlers. `runWrite` fires the full production flow. */
 export function setupParentWrite(

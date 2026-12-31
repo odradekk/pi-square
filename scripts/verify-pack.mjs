@@ -7,7 +7,7 @@ if (!Array.isArray(packs) || packs.length !== 1) {
 }
 
 const pack = packs[0];
-const allowedRoots = new Set(["src", "themes"]);
+const allowedRoots = new Set(["src"]);
 const allowedFiles = new Set([
   "CHANGELOG.md",
   "LICENSE",
@@ -21,7 +21,6 @@ const requiredFiles = [
   "THIRD_PARTY_NOTICES.md",
   "package.json",
   "src/index.ts",
-  "src/display-api.ts",
 ];
 const paths = new Set(pack.files.map((file) => file.path));
 

@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./display": "./src/display-api.ts",
     "./package.json": "./package.json"
   },
   "license": "MIT",
@@ -26,7 +25,6 @@
   ],
   "files": [
     "src",
-    "themes",
     "CHANGELOG.md",
     "LICENSE",
     "README.md",
@@ -60,9 +58,6 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
-    ],
-    "themes": [
-      "./themes"
     ]
   },
   "scripts": {
@@ -70,7 +65,6 @@
     "typecheck": "tsc --noEmit",
     "smoke": "node ./tests/smoke.mjs",
     "package:check": "npm pack --dry-run --json | node ./scripts/verify-pack.mjs",
-    "bench:frames": "node ./tests/display/frame-cost.mjs",
     "changeset": "changeset",
     "changeset:status": "changeset status",
     "changeset:version": "changeset version",

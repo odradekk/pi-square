@@ -30,11 +30,12 @@ const themeModulePath = pathToFileURL(join(
   "theme.js",
 )).href;
 const { loadThemeFromPath } = await import(themeModulePath);
+const piThemesDir = join(packageRoot, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "modes", "interactive", "theme");
 
 async function exerciseTheme(themeName) {
   let panel;
   const tui = { terminal: { rows: 30, columns: 80 }, requestRender() {} };
-  const theme = loadThemeFromPath(join(packageRoot, "themes", `${themeName}.json`));
+  const theme = loadThemeFromPath(join(piThemesDir, `${themeName}.json`));
   const ui = {
     custom(factory) {
       return new Promise((resolve) => {
@@ -73,6 +74,6 @@ async function exerciseTheme(themeName) {
   });
 }
 
-await exerciseTheme("pi-square-theme-dark");
-await exerciseTheme("pi-square-theme-light");
+await exerciseTheme("dark");
+await exerciseTheme("light");
 console.log("ask real Pi component integration: dark and light themes OK");

@@ -2,8 +2,6 @@ import { stripVTControlCharacters } from "node:util";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { decorateInternalTool } from "../display/internal-adapters";
-import type { DisplayRuntimeProvider } from "../display/tool-renderer";
 import {
   TODO_ENTRY_TYPE_V2,
   applyTodoAction,
@@ -16,7 +14,6 @@ import {
 } from "./state";
 import type { TodoAction, TodoDetails, TodoError, TodoParams, TodoState } from "./types";
 import { TODO_LIMITS, TodoOperationError } from "./validation";
-import { syncTodoWidget } from "./widget";
 
 const TodoIdSchema = Type.String({
   description: "Stable ASCII id used by later actions; generated as todo-N when omitted",
@@ -26,7 +23,7 @@ const TodoIdSchema = Type.String({
 });
 
 const TodoTitleSchema = Type.String({
-  description: "Concise title shown in the persistent widget",
+  description: "Concise title for the task list",
   minLength: 1,
   maxLength: TODO_LIMITS.title,
 });
@@ -111,7 +108,6 @@ function actionFromParams(params: unknown): TodoAction {
 function detailsFor(
   action: TodoAction,
   state: TodoState,
-  widget: TodoDetails["widget"],
   changed: boolean,
   error?: TodoError,
 ): TodoDetails {
@@ -125,18 +121,9 @@ function detailsFor(
     title: state.title,
     counts: todoCounts(state.items),
     ...(current ? { currentId: current.id } : {}),
-    widget,
     items: state.items.map((item) => ({ ...item })),
     ...(error ? { error } : {}),
   };
-}
-
-function safeSyncWidget(context: any, state: TodoState): TodoDetails["widget"] {
-  try {
-    return syncTodoWidget(context, state);
-  } catch {
-    return "unavailable";
-  }
 }
 
 interface TodoRuntime {
@@ -151,7 +138,6 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
   function restore(context: unknown): void {
     state = readTodoState(context);
     initialized = true;
-    safeSyncWidget(context, state);
   }
 
   const tool: ToolDefinition<typeof TodoParamsSchema, TodoDetails> = {
@@ -159,7 +145,7 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
     label: "Todo",
     description:
       "Create and maintain a bounded three-state task list for the current Pi session. "
-      + "The Agent owns updates; incomplete work remains visible in a read-only above-editor widget. "
+      + "The Agent owns updates; state is persisted in the session snapshot. "
       + "Returns versioned JSON with the complete current snapshot.",
     promptSnippet:
       "Use todo for non-trivial work: set a concise plan, keep one item in progress, check items promptly, and pause when waiting.",
@@ -191,8 +177,7 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
           }
           state = transition.state;
         }
-        const widget = safeSyncWidget(context, state);
-        const details = detailsFor(action, state, widget, transition.changed);
+        const details = detailsFor(action, state, transition.changed);
         return {
           content: [{ type: "text" as const, text: serialize(details) }],
           details,
@@ -202,8 +187,7 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
           ? { code: error.code, message: error.message }
           : { code: "TODO_INTERNAL_ERROR", message: safeMessage(error) };
         state = previous;
-        const widget = safeSyncWidget(context, state);
-        const details = detailsFor(action, state, widget, false, todoError);
+        const details = detailsFor(action, state, false, todoError);
         return {
           content: [{ type: "text" as const, text: serialize(details) }],
           isError: true,
@@ -216,9 +200,9 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
   return { tool, restore };
 }
 
-export default function registerTodo(pi: ExtensionAPI, displayRuntime?: DisplayRuntimeProvider): void {
+export default function registerTodo(pi: ExtensionAPI): void {
   const runtime = createTodoRuntime(pi);
   pi.on("session_start", (_event, context) => runtime.restore(context));
   pi.on("session_tree", (_event, context) => runtime.restore(context));
-  pi.registerTool(displayRuntime ? decorateInternalTool(runtime.tool, displayRuntime) : runtime.tool);
+  pi.registerTool(runtime.tool);
 }

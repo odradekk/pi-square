@@ -6,10 +6,6 @@ export const JINA_SVIP_URL = "https://svip.jina.ai/";
 
 export const CONTEXT7_API_BASE = "https://context7.com/api/v2";
 
-// === Shared ===
-
-export const PREVIEW_LINES = 25;
-
 // === Web search tool defaults and bounds ===
 
 export const DEFAULT_WEB_SEARCH_LIMIT = 10;
@@ -65,13 +61,6 @@ export const WEB_FETCH_RETRY_TIMEOUT = 30;
 export const WEB_FETCH_RETAIN_LINKS = ["all", "text", "none"] as const;
 export type WebFetchRetainLinks = typeof WEB_FETCH_RETAIN_LINKS[number];
 
-// === Shared infra ===
-
-export interface SpinnerState {
-  frame: number;
-  interval: ReturnType<typeof setInterval> | null;
-}
-
 // === Web search ===
 
 export interface WebSearchResultMatch {
@@ -89,9 +78,9 @@ export interface WebSearchResult {
 }
 
 /**
- * Small structured render copy of a merged search result.
- * Holds only the lightweight fields the TUI needs to render the expanded
- * result list; the full model-facing text stays in `content`.
+ * Small structured copy of a merged search result.
+ * Holds lightweight fields for callers that inspect details; the full
+ * model-facing text stays in `content`.
  */
 export interface WebSearchResultDetail {
   title: string;
@@ -114,7 +103,7 @@ export interface WebSearchDetails {
   phase: "searching" | "merging" | "done";
   totalBeforeDedup?: number;
   totalAfterDedup?: number;
-  /** Structured render copy of the merged results (success path only). */
+  /** Structured copy of the merged results (success path only). */
   results?: WebSearchResultDetail[];
   /** Effective provider endpoint; `s.jina.ai` also marks a recency fallback. */
   endpoint?: "svip.jina.ai" | "s.jina.ai";
@@ -144,15 +133,15 @@ export interface WebFetchFailedUrl {
 }
 
 /**
- * Ordered per-page display metadata for the fetch result.
+ * Ordered per-page metadata for the fetch result.
  *
  * `start`/`end` are UTF-16 offsets into the final `content` string that bound
  * the page's serialized section; `bodyStart` bounds just the Markdown body
  * (page content plus optional links/images sections), excluding the metadata
- * header. Renderers slice `result.content[0].text` with these offsets so the
- * large body text is never duplicated inside `details`.
+ * header. Consumers can slice `result.content[0].text` with these offsets so
+ * the large body text is not duplicated inside `details`.
  */
-export interface WebFetchDisplayPage {
+export interface WebFetchPageDetails {
   url: string;
   title: string;
   description?: string;
@@ -191,8 +180,8 @@ export interface WebFetchDetails {
   failed: number;
   results: WebFetchPageMeta[];
   failedUrls: WebFetchFailedUrl[];
-  /** Ordered per-page display metadata with content offsets (completed batch only). */
-  pages?: WebFetchDisplayPage[];
+  /** Ordered per-page metadata with content offsets (completed batch only). */
+  pages?: WebFetchPageDetails[];
   /** Number of pages that carried a provider warning (completed batch only). */
   warningCount?: number;
   phase: "fetching" | "done";

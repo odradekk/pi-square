@@ -2,8 +2,6 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { promptQuestions } from "./prompt";
-import { decorateInternalTool } from "../display/internal-adapters";
-import type { DisplayRuntimeProvider } from "../display/tool-renderer";
 import type {
   AnswerDraft,
   AskCancelledPayload,
@@ -261,8 +259,7 @@ export function createAskToolDefinition(
 export default function registerAskUser(
   pi: ExtensionAPI,
   notifications: AskUserNotifications = NO_NOTIFICATIONS,
-  runtime?: DisplayRuntimeProvider,
 ): void {
   const definition = createAskToolDefinition(notifications);
-  pi.registerTool(runtime ? decorateInternalTool(definition, runtime) : definition);
+  pi.registerTool(definition);
 }

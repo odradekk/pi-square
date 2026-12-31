@@ -483,44 +483,4 @@ function questions(input) {
   assert.deepEqual(await pending, { status: "cancelled", reason: "user" });
 }
 
-// Todo's display-only widget contract remains intact beside the focused ask UI.
-{
-  const agentDir = mkdtempSync(join(tmpdir(), "pi-square-session-ui-test-"));
-  const previousAgentDir = process.env.PI_AGENT_DIR;
-  process.env.PI_AGENT_DIR = agentDir;
-
-  try {
-    mkdirSync(join(agentDir, "packages"), { recursive: true });
-    writeFileSync(join(agentDir, "settings.json"), "{}\n");
-    const registerTodo = load(join(packageRoot, "src", "todo", "index.ts")).default;
-    const tools = new Map();
-    const events = new Map();
-    const entries = [];
-    registerTodo({
-      registerTool(definition) { tools.set(definition.name, definition); },
-      on(name, handler) { events.set(name, handler); },
-      appendEntry(customType, data) { entries.push({ type: "custom", customType, data }); },
-    });
-
-    const recorder = createUiRecorder();
-    const ctx = { hasUI: true, ui: recorder.ui, sessionManager: { getBranch: () => entries } };
-    await events.get("session_start")({}, ctx);
-    const tool = tools.get("todo");
-    const created = await tool.execute("todo-1", {
-      action: "set",
-      title: "UI regression",
-      todos: [{ id: "verify", text: "A long todo item that must remain inside a narrow terminal", status: "pending" }],
-    }, undefined, undefined, ctx);
-    assert.equal(created.details.widget, "shown");
-    assert.ok(recorder.render(30).every((line) => visibleWidth(line) <= 30));
-    await tool.execute("todo-2", { action: "check", id: "verify" }, undefined, undefined, ctx);
-    assert.equal(recorder.hasWidget(), false);
-    assert.ok(recorder.clearCount() >= 1);
-  } finally {
-    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
-    else process.env.PI_AGENT_DIR = previousAgentDir;
-    rmSync(agentDir, { recursive: true, force: true });
-  }
-}
-
-console.log("session UI tests: ask wizard and todo widget passed");
+console.log("session UI tests: ask wizard passed");

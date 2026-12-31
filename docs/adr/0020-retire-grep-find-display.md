@@ -2,6 +2,13 @@
 status: accepted
 ---
 
+> Note: [ADR-0023](0023-retire-tui-beautification.md) retires the entire
+> operational display subsystem, its built-in overrides, catalog, families,
+> Config V2 display schema, `/display`, and public Adapter v1 export. This
+> record's retirement of the `grep`/`find` overrides and search family stays
+> in force, while its references to the remaining display surface are
+> historical.
+
 # Retire the grep and find display overrides and the search family
 
 pi-square retires its `grep` and `find` display support completely. Pi supplies

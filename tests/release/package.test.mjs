@@ -20,10 +20,8 @@ assert.deepEqual(pkg.publishConfig, {
 });
 assert.deepEqual(pkg.exports, {
   ".": "./src/index.ts",
-  "./display": "./src/display-api.ts",
   "./package.json": "./package.json",
 });
-assert.ok(existsSync(join(packageRoot, "src", "display-api.ts")));
 assert.equal(pkg.scripts["version-packages"], "changeset version && npm install --package-lock-only --ignore-scripts");
 assert.equal(pkg.scripts.release, "changeset publish");
 assert.deepEqual(pkg.peerDependencies, {
@@ -53,7 +51,6 @@ const requiredPackFiles = [
   "THIRD_PARTY_NOTICES.md",
   "package.json",
   "src/index.ts",
-  "src/display-api.ts",
 ];
 const rejectedUnknownFile = spawnSync(
   process.execPath,

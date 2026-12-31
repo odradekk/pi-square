@@ -9,15 +9,10 @@ import {
   DefaultResourceLoader,
   SessionManager,
   SettingsManager,
-  initTheme,
 } from "@earendil-works/pi-coding-agent";
 import jiti from "jiti";
 
 const smokeLoad = jiti(import.meta.url, { moduleCache: false });
-
-// The /context command handler reads ctx.ui.theme; initialize the theme
-// registry the way an interactive session would.
-initTheme();
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const agentDir = mkdtempSync(join(tmpdir(), "pi-square-smoke-agent-"));
@@ -83,8 +78,7 @@ try {
 
   const commands = extensionsResult.runtime.getCommands().map((command) => command.name).sort();
   const extensionCommands = commands.filter((name) => !name.startsWith("skill:"));
-  assert.deepEqual(extensionCommands, ["context", "display", "prompt-manager"]);
-  assert.ok(!commands.includes("prompt-inspect"));
+  assert.deepEqual(extensionCommands, [], "the package registers no commands");
 
   const skills = resourceLoader.getSkills().skills;
   assert.equal(skills.length, 0, "the package must not contribute skills");
@@ -105,7 +99,8 @@ try {
       selectedTools: [...expectedTools, "bash"],
     },
   );
-  const systemPrompt = promptPatch?.systemPrompt ?? "";
+  assert.equal(promptPatch, undefined, "the package registers no prompt-replacement handler");
+  const systemPrompt = promptPatch?.systemPrompt ?? nativePrompt;
   assert.equal(systemPrompt, nativePrompt, "prompt composition keeps the native prompt unchanged");
   assert.equal(systemPrompt.includes("System environment:"), false);
 
@@ -121,16 +116,6 @@ try {
 
   const bashResult = await toolByName("bash").execute("smoke:bash", { command: "printf pi-square-bash" }, undefined, undefined);
   assert.equal(bashResult.content[0].text, "pi-square-bash");
-
-  for (const toolName of [
-    "read", "ls", "replace", "insert", "write", "bash",
-    ...expectedTools,
-  ]) {
-    const definition = session.getToolDefinition(toolName);
-    assert.equal(typeof definition?.renderCall, "function", `${toolName} must render calls through pi-square`);
-    assert.equal(typeof definition?.renderResult, "function", `${toolName} must render results through pi-square`);
-    assert.equal(definition?.renderShell, "self", `${toolName} must own its display shell`);
-  }
 
   const anchoredRead = await toolByName("read").execute("smoke:anchored-read", { path: "sample.txt" }, undefined, undefined);
   const anchor = /^([A-Za-z0-9]{3})│pi-square-smoke-needle$/m.exec(anchoredRead.content[0].text)?.[1];

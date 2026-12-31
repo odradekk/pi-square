@@ -337,9 +337,9 @@ export function createWebSearchToolDefinition(): ToolDefinition<any, any> {
           ...(e.source ? { source: e.source } : {}),
         }));
 
-        // Lightweight structured copy for TUI rendering; the full model text
-        // is assembled separately below and stays byte-for-byte stable when
-        // no date or source metadata is present.
+        // Lightweight structured copy for callers that inspect details; the
+        // full model text is assembled separately below and stays
+        // byte-for-byte stable when no date or source metadata is present.
         const resultDetails: WebSearchResultDetail[] = results.map((r) => ({
           title: r.title,
           url: r.url,

@@ -1,8 +1,6 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { PiSquareConfig } from "../core/config.ts";
 import { resolveWorkspacePath } from "../core/paths.ts";
-import { decorateInternalTool } from "../display/internal-adapters.ts";
-import type { DisplayRuntimeProvider } from "../display/tool-renderer.ts";
 import { PARENT_OWNER, loadAnchoredHashStore } from "./workspace-support.ts";
 import { anchoredStoreDir } from "./paths.ts";
 import {
@@ -21,8 +19,8 @@ import { normReq } from "./replace-normalize.ts";
 type WorkspaceInsertDefinition = ToolDefinition<any, InsertDetails, unknown>;
 
 /**
- * Creates the parent-only anchored insertion definition. The caller applies
- * the shared display adapter; this definition has no renderer fields.
+ * Creates the parent-only anchored insertion definition. The definition stays
+ * renderer-free.
  * Execution is the integrated per-target operation boundary (#264), in the
  * same order as anchored replace: Pi's per-file mutation queue, then the
  * cross-process target lock, then pure preparation, the filesystem commit,
@@ -100,7 +98,6 @@ export function createAnchoredInsertToolDefinition(
 export default function registerAnchoredInsert(
   pi: ExtensionAPI,
   config: () => PiSquareConfig,
-  runtime?: DisplayRuntimeProvider,
   anchoredReadAvailable: () => boolean = () => true,
 ): void {
   pi.on("session_start", async (_event, ctx) => {
@@ -110,6 +107,6 @@ export default function registerAnchoredInsert(
       () => config().anchoredEditing.autoRead,
       PARENT_OWNER,
     );
-    pi.registerTool(runtime ? decorateInternalTool(definition, runtime) : definition);
+    pi.registerTool(definition);
   });
 }

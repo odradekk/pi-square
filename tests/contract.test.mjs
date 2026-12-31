@@ -21,8 +21,8 @@ try {
   assert.equal(replaceTool.parameters.anyOf, undefined);
   assert.equal(replaceTool.parameters.additionalProperties, false);
   assert.deepEqual(replaceTool.parameters.required, ["remove_from", "remove_to", "replacement_text"]);
-  assert.equal(replaceTool.renderCall, undefined, "replace definitions stay renderer-free before parent decoration");
-  assert.equal(replaceTool.renderResult, undefined, "replace definitions stay renderer-free before parent decoration");
+  assert.equal(replaceTool.renderCall, undefined, "replace definitions stay renderer-free");
+  assert.equal(replaceTool.renderResult, undefined, "replace definitions stay renderer-free");
   const insertTool = createAnchoredInsertToolDefinition(process.cwd());
   assert.equal(insertTool.parameters.type, "object");
   assert.equal(insertTool.parameters.anyOf, undefined);
@@ -30,8 +30,8 @@ try {
   assert.equal(insertTool.parameters.additionalProperties, false);
   assert.deepEqual(insertTool.parameters.required, ["anchor", "direction", "lines"]);
   assert.deepEqual(insertTool.parameters.properties.direction.enum, ["before", "after"]);
-  assert.equal(insertTool.renderCall, undefined, "insert definitions stay renderer-free before parent decoration");
-  assert.equal(insertTool.renderResult, undefined, "insert definitions stay renderer-free before parent decoration");
+  assert.equal(insertTool.renderCall, undefined, "insert definitions stay renderer-free");
+  assert.equal(insertTool.renderResult, undefined, "insert definitions stay renderer-free");
 
   const tools = new Map();
   const commands = new Map();
@@ -82,21 +82,16 @@ try {
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passages?.minimum, 1);
   assert.equal(tools.get("web_fetch")?.parameters?.properties?.passage_size?.maximum, 500);
   const askTool = tools.get("ask");
-  assert.equal(typeof askTool?.renderCall, "function");
-  assert.equal(typeof askTool?.renderResult, "function");
   assert.equal(askTool?.parameters?.properties?.questions?.maxItems, 10);
   assert.equal(askTool?.parameters?.properties?.questions?.items?.properties?.allowComment?.default, false);
   assert.equal(askTool?.parameters?.properties?.questions?.items?.properties?.required?.default, true);
   const todoTool = tools.get("todo");
-  assert.equal(typeof todoTool?.renderCall, "function");
-  assert.equal(typeof todoTool?.renderResult, "function");
   assert.equal(todoTool?.parameters?.type, "object");
   assert.equal(todoTool?.parameters?.anyOf, undefined);
   assert.deepEqual(todoTool?.parameters?.required, ["action"]);
   assert.equal(todoTool?.parameters?.properties?.action?.enum?.length, 9);
-  assert.deepEqual([...commands.keys()].sort(), ["context", "display", "prompt-manager"]);
-  assert.equal(commands.has("prompt-inspect"), false);
-  assert.deepEqual([...shortcuts.keys()], ["alt+i"]);
+  assert.deepEqual([...commands.keys()], [], "the package registers no commands");
+  assert.deepEqual([...shortcuts.keys()], [], "the package registers no shortcuts");
   assert.deepEqual([...renderers.keys()], []);
   assert.deepEqual(
     readdirSync(join(packageRoot, "src", "notifications", "sounds")).sort(),
@@ -117,49 +112,29 @@ try {
   for (const handler of events.get("session_start") ?? []) {
     await handler({ type: "session_start", reason: "startup" }, ctx);
   }
-  assert.equal(shortcuts.has("alt+s"), false, "native footer must not register the former statusline shortcut");
-  assert.equal(typeof tools.get("bash")?.renderCall, "function", "bash should use the shared display renderer after session start");
-  assert.equal(typeof tools.get("bash")?.renderResult, "function", "bash should use the shared result renderer");
   const factoryRead = createReadToolDefinition(ctx.cwd);
   assert.deepEqual(tools.get("read")?.parameters, factoryRead.parameters, "anchored read must retain Pi's exact read schema");
   assert.equal(tools.get("anchored-edit"), undefined, "anchored editing must not register a second tool");
+  assert.ok(tools.has("replace"), "anchored replace is registered when the anchored surface is available");
+  assert.ok(tools.has("insert"), "anchored insert is registered when the anchored surface is available");
+  assert.equal(typeof tools.get("read")?.renderCall, "function", "anchored read keeps Pi's native call renderer");
+  assert.equal(typeof tools.get("read")?.renderResult, "function", "anchored read keeps Pi's native result renderer");
+  assert.equal(tools.get("read")?.renderShell, undefined, "anchored read keeps Pi's native render shell");
+  assert.equal(typeof tools.get("write")?.renderCall, "function", "anchored write keeps Pi's native call renderer");
+  assert.equal(typeof tools.get("write")?.renderResult, "function", "anchored write keeps Pi's native result renderer");
 
   for (const name of [
-    "bash",
-    "read", "ls", "edit", "write",
     "web_search", "web_image_search", "web_fetch", "library_search", "library_docs",
-    "ask", "todo",
+    "ask", "todo", "replace", "insert",
   ]) {
     const tool = tools.get(name);
-    assert.equal(tool?.renderShell, "self", `${name} parent tool must use the shared display shell`);
-    assert.equal(typeof tool?.renderCall, "function", `${name} parent tool must render calls`);
-    assert.equal(typeof tool?.renderResult, "function", `${name} parent tool must render results`);
+    assert.equal(tool?.renderShell, undefined, `${name} must keep Pi's default render shell`);
+    assert.equal(tool?.renderCall, undefined, `${name} must stay renderer-free`);
+    assert.equal(tool?.renderResult, undefined, `${name} must stay renderer-free`);
   }
   assert.deepEqual(activeTools, ["read", "bash"]);
 
-  // Prompt-manager remains the sole owner of system-prompt replacement;
-  // observer count and registration order are intentionally not contractual.
-  const beforeAgentHandlers = events.get("before_agent_start");
-  const nativePrompt = "NATIVE SYSTEM\n\nNATIVE CONTEXT\n";
-  const beforeAgentResults = [];
-  for (const handler of beforeAgentHandlers) {
-    const observed = await handler({
-      type: "before_agent_start",
-      prompt: "hello",
-      systemPrompt: nativePrompt,
-      systemPromptOptions: {
-        customPrompt: "NATIVE SYSTEM",
-        appendSystemPrompt: "NATIVE APPEND",
-        contextFiles: [{ path: "/project/AGENTS.md", content: "NATIVE CONTEXT" }],
-        cwd: ctx.cwd,
-        skills: [],
-      },
-    }, ctx);
-    if (observed !== undefined) beforeAgentResults.push(observed);
-  }
-  assert.equal(beforeAgentResults.length, 1, "prompt composition has exactly one replacing owner");
-  const [result] = beforeAgentResults;
-  assert.equal(result.systemPrompt, nativePrompt, "the sole replacing owner returns the native prompt unchanged");
+  assert.equal(events.get("before_agent_start"), undefined, "no extension prompt-replacement handler is registered");
   console.log("extension contract tests: OK");
 } finally {
   if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;

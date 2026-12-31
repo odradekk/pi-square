@@ -2,6 +2,11 @@
 status: accepted
 ---
 
+> Note: [ADR-0023](0023-retire-tui-beautification.md) retires the `/display`
+> manager and the display subsystem referenced below. The SSH retirement
+> decision and the rest of this record remain in force; `/display`
+> references are historical.
+
 # Retire the SSH tool and ssh2 dependency
 
 pi-square retires its persistent SSH tool completely because its maintenance and security surface no longer justifies keeping a second remote-execution stack inside the extension. The `ssh` catalog entry, argument tables, display adapter helpers, secret-input presentation, `src/ssh/` implementation, `tests/ssh/`, SSH-specific display tests, `docs/design/tool-output/ssh.md`, and every active documentation reference are removed rather than deprecated, disabled behind a switch, or kept as a compatibility layer. The `remote` family remains with the five web and library documentation tools, and the four families (`filesystem`, `execution`, `remote`, `workflow`), the public Adapter v1 contract, and the display module boundaries are unchanged.
