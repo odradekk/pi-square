@@ -14,16 +14,16 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { sanitizeDisplayText } from "../core/sanitize";
+import { sanitizeDisplayLine, sanitizeDisplayText } from "../core/sanitize";
 import type {
   AnswerDraft,
   AskProgress,
   NormalizedQuestion,
   PromptOutcome,
 } from "./types";
-import { ASK_LIMITS, countCharacters, validateComment } from "./validation";
+import { ASK_LIMITS, countCharacters, isPromptOutcome, validateAnswerText, validateComment } from "./validation";
 
-type WizardMode = "question" | "comment" | "review" | "cancel";
+type WizardMode = "question" | "comment" | "text" | "review" | "cancel";
 type QuestionAction =
   | { kind: "option"; optionIndex: number }
   | { kind: "comment" }
@@ -49,6 +49,14 @@ const DEFAULT_COMMENT_PLACEHOLDER = "Add optional context";
 const FORM_MIN_COLUMNS = 60;
 const WIDE_LAYOUT_COLUMNS = 60;
 const COMPACT_HEADER_COLUMNS = 48;
+const DEFAULT_TEXT_PLACEHOLDER = "Type your answer";
+
+export class AskUiUnavailableError extends Error {
+  constructor(message = "Custom UI is unavailable") {
+    super(message);
+    this.name = "AskUiUnavailableError";
+  }
+}
 
 function sanitizeDisplay(value: unknown): string {
   return sanitizeDisplayText(value);
@@ -71,12 +79,14 @@ function emptyDraft(): AnswerDraft {
   return { selected: [], skipped: false, completed: false };
 }
 
+
 function hasAnswer(draft: AnswerDraft): boolean {
-  return draft.selected.length > 0 || Boolean(draft.comment?.trim());
+  return draft.selected.length > 0 || Boolean(draft.comment?.trim()) || Boolean(draft.text?.trim());
 }
 
 function answerSummary(question: NormalizedQuestion, draft: AnswerDraft): string {
   if (draft.skipped) return "Skipped";
+  if (question.type === "text") return draft.text?.trim() ? inlineDisplay(draft.text) : "Unanswered";
   const labels = draft.selected.map((value) => question.options.find((option) => option.value === value)?.label ?? value);
   const pieces = labels.map(inlineDisplay);
   if (draft.comment?.trim()) pieces.push(`Comment: ${inlineDisplay(draft.comment)}`);
@@ -86,6 +96,11 @@ function answerSummary(question: NormalizedQuestion, draft: AnswerDraft): string
 function answerDetail(question: NormalizedQuestion, draft: AnswerDraft): string {
   if (draft.skipped) return "Skipped by the user";
   const lines: string[] = [];
+  if (question.type === "text") {
+    if (!draft.text?.trim()) return "No answer";
+    lines.push("Answer", ...draft.text.split("\n").map((line) => `  ${line || " "}`));
+    return lines.join("\n");
+  }
   if (draft.selected.length > 0) {
     lines.push("Selected");
     for (const value of draft.selected) {
@@ -125,6 +140,13 @@ class AskWizard implements Component, Focusable {
   private editor?: Editor;
   private commentBeforeEdit?: string;
   private lastValidComment = "";
+  private lastValidText = "";
+  private allowInvalidCommentEdit = false;
+  private allowInvalidTextEdit = false;
+  private textActionFocus = false;
+  private textActionIndex = 0;
+  private textActionFocusBeforeCancel?: boolean;
+  private textActionIndexBeforeCancel?: number;
   private validationMessage?: string;
   private finished = false;
   private _focused = false;
@@ -135,7 +157,7 @@ class AskWizard implements Component, Focusable {
 
   set focused(value: boolean) {
     this._focused = value;
-    if (this.editor) this.editor.focused = value && this.mode === "comment";
+    if (this.editor) this.editor.focused = value && (this.mode === "comment" || (this.mode === "text" && !this.textActionFocus));
   }
 
   constructor(
@@ -147,7 +169,7 @@ class AskWizard implements Component, Focusable {
     private readonly onProgress?: (progress: AskProgress) => void,
   ) {
     this.drafts = questions.map(emptyDraft);
-    this.rebuildQuestionList();
+    this.openCurrentQuestion();
     this.emitProgress();
   }
 
@@ -169,7 +191,7 @@ class AskWizard implements Component, Focusable {
     this.onProgress?.({
       phase: this.mode === "review" ? "reviewing" : "asking",
       totalQuestions: this.questions.length,
-      ...(this.mode === "question" || this.mode === "comment"
+      ...(this.mode === "question" || this.mode === "comment" || this.mode === "text"
         ? { currentQuestion: this.currentQuestion + 1 }
         : {}),
       ...counts,
@@ -249,7 +271,7 @@ class AskWizard implements Component, Focusable {
         label: inlineDisplay(option.label),
         kind: "option",
         selected,
-        selectionType: question.type,
+        selectionType: question.type === "single" ? "single" : "multi",
         ...(option.description
           ? { description: sanitizeDisplay(option.description), detail: sanitizeDisplay(option.description) }
           : {}),
@@ -280,16 +302,183 @@ class AskWizard implements Component, Focusable {
       actions.set("skip", { kind: "skip" });
     }
 
-    const advanceLabel = this.reviewReturnIndex === this.currentQuestion
+    items.push({ value: "advance", label: this.advanceLabel(), kind: "primary" });
+    actions.set("advance", { kind: "advance" });
+    this.installList(items, actions, preferredRowId);
+  }
+
+  private advanceLabel(): string {
+    return this.reviewReturnIndex === this.currentQuestion
       ? "Return to review →"
       : this.questions.length === 1
         ? "Submit answer →"
         : this.currentQuestion === this.questions.length - 1
           ? "Review answers →"
           : "Continue →";
-    items.push({ value: "advance", label: advanceLabel, kind: "primary" });
+  }
+
+  private openCurrentQuestion(): void {
+    this.questionOffset = 0;
+    this.focusedRowId = undefined;
+    this.textActionFocus = false;
+    this.textActionIndex = 0;
+    this.validationMessage = undefined;
+    if (this.selectedQuestion().type === "text") {
+      this.enterTextMode();
+      return;
+    }
+    this.mode = "question";
+    this.editor = undefined;
+    this.rebuildQuestionList();
+  }
+
+  private enterTextMode(): void {
+    const draft = this.selectedDraft();
+    const initial = draft.text ?? "";
+    this.lastValidText = initial;
+    const editor = new Editor(this.tui, {
+      borderColor: (text) => this.theme.fg("border", text),
+      selectList: getSelectListTheme(),
+    }, { paddingX: 0, autocompleteMaxVisible: 0 });
+    editor.setText(initial);
+    editor.focused = this._focused;
+    editor.onChange = (value) => {
+      const expanded = editor.getExpandedText();
+      const rawMessage = validateAnswerText(value);
+      const message = rawMessage ?? validateAnswerText(expanded);
+      if (rawMessage && !this.allowInvalidTextEdit) {
+        editor.setText(this.lastValidText);
+        this.validationMessage = rawMessage;
+      } else {
+        this.allowInvalidTextEdit = Boolean(message);
+        this.lastValidText = expanded;
+        draft.text = expanded.trim().length > 0 ? expanded : undefined;
+        draft.skipped = false;
+        draft.completed = false;
+        this.validationMessage = message;
+      }
+      this.tui.requestRender();
+    };
+    editor.onSubmit = (value) => this.submitText(value);
+    this.editor = editor;
+    this.mode = "text";
+    this.textActionFocus = false;
+    this.textActionIndex = 0;
+    this.allowInvalidTextEdit = false;
+    this.validationMessage = undefined;
+  }
+
+  private submitText(submitted?: string): void {
+    const question = this.selectedQuestion();
+    const draft = this.selectedDraft();
+    const raw = submitted ?? this.editor?.getExpandedText() ?? draft.text ?? "";
+    const message = validateAnswerText(raw);
+    if (message) {
+      this.lastValidText = raw;
+      this.allowInvalidTextEdit = true;
+      if (raw.trim().length > 0) {
+        draft.text = raw;
+        draft.skipped = false;
+        draft.completed = false;
+      }
+      this.validationMessage = message;
+      if (this.editor) this.editor.setText(raw);
+      this.tui.requestRender();
+      return;
+    }
+    if (raw.trim().length === 0) {
+      this.validationMessage = question.required ? "Enter a non-empty answer" : "Type an answer or choose Skip";
+      this.tui.requestRender();
+      return;
+    }
+    draft.text = raw;
+    draft.skipped = false;
+    draft.completed = true;
+    this.allowInvalidTextEdit = false;
+    this.validationMessage = undefined;
+    this.moveForward();
+  }
+
+  private textActionEntries(): { items: WizardItem[]; actions: Map<string, RowAction> } {
+    const question = this.selectedQuestion();
+    const items: WizardItem[] = [];
+    const actions = new Map<string, RowAction>();
+    if (this.currentQuestion > 0) {
+      items.push({ value: "back", label: "‹ Back", kind: "secondary" });
+      actions.set("back", { kind: "back" });
+    }
+    if (!question.required) {
+      items.push({ value: "skip", label: "Skip", kind: "secondary" });
+      actions.set("skip", { kind: "skip" });
+    }
+    items.push({ value: "advance", label: this.advanceLabel(), kind: "primary" });
     actions.set("advance", { kind: "advance" });
-    this.installList(items, actions, preferredRowId);
+    return { items, actions };
+  }
+
+  private clampTextActionIndex(): void {
+    const count = this.textActionEntries().items.length;
+    if (count === 0) this.textActionIndex = 0;
+    else this.textActionIndex = Math.max(0, Math.min(this.textActionIndex, count - 1));
+  }
+
+  private setTextActionFocus(focus: boolean): void {
+    this.textActionFocus = focus;
+    this.clampTextActionIndex();
+    if (this.editor) this.editor.focused = this._focused && !focus;
+    this.tui.requestRender();
+  }
+
+  private activateTextAction(rowId: string): void {
+    const action = this.textActionEntries().actions.get(rowId);
+    if (!action) return;
+    if (action.kind === "skip") {
+      this.skipQuestion();
+      return;
+    }
+    if (action.kind === "back") {
+      this.goBack();
+      return;
+    }
+    if (action.kind === "advance") this.submitText();
+  }
+
+  private handleTextInput(data: string): void {
+    if (!this.textActionFocus) {
+      if (this.keybindings.matches(data, "tui.select.cancel")) {
+        this.requestCancel();
+        return;
+      }
+      if (matchesKey(data, "tab") || data === "\t") {
+        this.setTextActionFocus(true);
+        return;
+      }
+      this.editor?.handleInput(data);
+      this.tui.requestRender();
+      return;
+    }
+
+    if (this.keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "tab") || data === "\t") {
+      this.setTextActionFocus(false);
+      return;
+    }
+    const actions = this.textActionEntries().items;
+    if (actions.length === 0) return;
+    this.clampTextActionIndex();
+    if (this.keybindings.matches(data, "tui.select.up")) {
+      this.textActionIndex = (this.textActionIndex - 1 + actions.length) % actions.length;
+      this.tui.requestRender();
+      return;
+    }
+    if (this.keybindings.matches(data, "tui.select.down")) {
+      this.textActionIndex = (this.textActionIndex + 1) % actions.length;
+      this.tui.requestRender();
+      return;
+    }
+    if (this.keybindings.matches(data, "tui.select.confirm")) {
+      const item = actions[this.textActionIndex];
+      if (item) this.activateTextAction(item.value);
+    }
   }
 
   private rebuildReviewList(preferredRowId?: string): void {
@@ -298,13 +487,19 @@ class AskWizard implements Component, Focusable {
     this.questions.forEach((question, questionIndex) => {
       const rowId = `review-${questionIndex}`;
       const draft = this.drafts[questionIndex]!;
+      const label = question.header !== undefined
+        ? sanitizeDisplayLine(question.header)
+        : inlineDisplay(question.text);
+      const detail = question.header !== undefined
+        ? `Question\n${question.text}\n\n${answerDetail(question, draft)}`
+        : answerDetail(question, draft);
       items.push({
         value: rowId,
-        label: inlineDisplay(question.text),
+        label,
         kind: "review",
         selected: !draft.skipped,
         description: answerSummary(question, draft),
-        detail: answerDetail(question, draft),
+        detail,
       });
       actions.set(rowId, { kind: "edit", questionIndex });
     });
@@ -350,7 +545,8 @@ class AskWizard implements Component, Focusable {
         else this.goBack();
         return;
       case "advance":
-        this.advance();
+        if (this.mode === "text") this.submitText();
+        else this.advance();
         return;
       case "edit":
         this.editQuestion(action.questionIndex, true);
@@ -404,6 +600,7 @@ class AskWizard implements Component, Focusable {
     const draft = this.selectedDraft();
     this.commentBeforeEdit = draft.comment;
     this.lastValidComment = draft.comment ?? "";
+    this.allowInvalidCommentEdit = false;
     const editor = new Editor(this.tui, {
       borderColor: (text) => this.theme.fg("border", text),
       selectList: getSelectListTheme(),
@@ -411,13 +608,16 @@ class AskWizard implements Component, Focusable {
     editor.setText(this.lastValidComment);
     editor.focused = this._focused;
     editor.onChange = (value) => {
-      const message = validateComment(value);
-      if (message) {
+      const expanded = editor.getExpandedText();
+      const rawMessage = validateComment(value);
+      const message = rawMessage ?? validateComment(expanded);
+      if (rawMessage && !this.allowInvalidCommentEdit) {
         editor.setText(this.lastValidComment);
-        this.validationMessage = message;
+        this.validationMessage = rawMessage;
       } else {
-        this.lastValidComment = value;
-        this.validationMessage = undefined;
+        this.allowInvalidCommentEdit = Boolean(message);
+        this.lastValidComment = expanded;
+        this.validationMessage = message;
       }
       this.tui.requestRender();
     };
@@ -432,7 +632,10 @@ class AskWizard implements Component, Focusable {
   private saveComment(value: string): void {
     const message = validateComment(value);
     if (message) {
+      this.lastValidComment = value;
+      this.allowInvalidCommentEdit = true;
       this.validationMessage = message;
+      if (this.editor) this.editor.setText(value);
       this.tui.requestRender();
       return;
     }
@@ -440,6 +643,7 @@ class AskWizard implements Component, Focusable {
     draft.comment = value.trim().length > 0 ? value : undefined;
     draft.skipped = false;
     draft.completed = false;
+    this.allowInvalidCommentEdit = false;
     this.mode = "question";
     this.editor = undefined;
     this.validationMessage = undefined;
@@ -451,6 +655,7 @@ class AskWizard implements Component, Focusable {
   private cancelCommentEdit(): void {
     this.selectedDraft().comment = this.commentBeforeEdit;
     this.editor = undefined;
+    this.allowInvalidCommentEdit = false;
     this.mode = "question";
     this.validationMessage = undefined;
     this.rebuildQuestionList("comment");
@@ -462,6 +667,7 @@ class AskWizard implements Component, Focusable {
     const draft = this.selectedDraft();
     draft.selected = [];
     draft.comment = undefined;
+    if (this.selectedQuestion().type === "text") draft.text = undefined;
     draft.skipped = true;
     draft.completed = true;
     this.validationMessage = undefined;
@@ -491,10 +697,7 @@ class AskWizard implements Component, Focusable {
       this.rebuildReviewList(`review-${this.currentQuestion}`);
     } else if (this.currentQuestion < this.questions.length - 1) {
       this.currentQuestion += 1;
-      this.questionOffset = 0;
-      this.mode = "question";
-      this.focusedRowId = undefined;
-      this.rebuildQuestionList();
+      this.openCurrentQuestion();
     } else if (this.questions.length > 1) {
       this.reviewReturnIndex = undefined;
       this.mode = "review";
@@ -510,29 +713,23 @@ class AskWizard implements Component, Focusable {
   private goBack(): void {
     if (this.currentQuestion === 0) return;
     this.currentQuestion -= 1;
-    this.questionOffset = 0;
-    this.mode = "question";
-    this.focusedRowId = undefined;
-    this.validationMessage = undefined;
-    this.rebuildQuestionList();
+    this.openCurrentQuestion();
     this.emitProgress();
     this.tui.requestRender();
   }
 
   private editQuestion(questionIndex: number, returnToReview: boolean): void {
     this.currentQuestion = questionIndex;
-    this.questionOffset = 0;
     this.reviewReturnIndex = returnToReview ? questionIndex : undefined;
-    this.mode = "question";
-    this.focusedRowId = undefined;
-    this.validationMessage = undefined;
-    this.rebuildQuestionList();
+    this.openCurrentQuestion();
     this.emitProgress();
     this.tui.requestRender();
   }
 
   private isDirty(): boolean {
-    return this.drafts.some((draft) => draft.selected.length > 0 || Boolean(draft.comment?.trim()));
+    return this.drafts.some((draft) => (
+      draft.selected.length > 0 || Boolean(draft.comment?.trim()) || Boolean(draft.text?.trim())
+    ));
   }
 
   private requestCancel(): void {
@@ -542,6 +739,10 @@ class AskWizard implements Component, Focusable {
     }
     this.modeBeforeCancel = this.mode === "cancel" ? "question" : this.mode;
     this.rowBeforeCancel = this.focusedRowId;
+    if (this.mode === "text") {
+      this.textActionFocusBeforeCancel = this.textActionFocus;
+      this.textActionIndexBeforeCancel = this.textActionIndex;
+    }
     this.mode = "cancel";
     this.validationMessage = undefined;
     this.rebuildCancelList();
@@ -553,7 +754,11 @@ class AskWizard implements Component, Focusable {
     this.validationMessage = undefined;
     const preferredRowId = this.rowBeforeCancel;
     this.rowBeforeCancel = undefined;
-    if (this.mode === "review") this.rebuildReviewList(preferredRowId);
+    if (this.mode === "text") {
+      this.textActionFocus = this.textActionFocusBeforeCancel ?? false;
+      this.textActionIndex = this.textActionIndexBeforeCancel ?? 0;
+      if (this.editor) this.editor.focused = this._focused && !this.textActionFocus;
+    } else if (this.mode === "review") this.rebuildReviewList(preferredRowId);
     else this.rebuildQuestionList(preferredRowId);
     this.emitProgress();
     this.tui.requestRender();
@@ -810,14 +1015,17 @@ class AskWizard implements Component, Focusable {
     return requiredWidth <= width ? Math.min(1, actions.length) : actions.length;
   }
 
-  private renderCommandBar(width: number): string[] {
-    const actions = this.actionItems();
+  private renderCommandBar(
+    width: number,
+    actions: WizardItem[] = this.actionItems(),
+    focusedId: string | undefined = this.focusedRowId,
+  ): string[] {
     if (actions.length === 0) return [];
     const output = ["", fitLine(this.theme.fg("borderMuted", "─".repeat(width)), width)];
     const requiredWidth = actions.reduce((total, item) => total + visibleWidth(item.label) + 4, 0)
       + Math.max(0, actions.length - 1) * 2;
     if (requiredWidth <= width) {
-      const segments = actions.map((item) => this.actionSegment(item, item.value === this.focusedRowId));
+      const segments = actions.map((item) => this.actionSegment(item, item.value === focusedId));
       const last = actions.at(-1);
       if (last?.kind === "primary" && segments.length > 1) {
         const left = segments.slice(0, -1).join("  ");
@@ -830,14 +1038,15 @@ class AskWizard implements Component, Focusable {
       return output;
     }
     for (const item of actions) {
-      const focused = item.value === this.focusedRowId;
+      const focused = item.value === focusedId;
       output.push(this.paintRow(this.actionContent(item, focused), width, focused));
     }
     return output;
   }
 
   private renderQuestionText(width: number): string[] {
-    const lines = wrappedLines(sanitizeDisplay(this.selectedQuestion().text), width);
+    const question = this.selectedQuestion();
+    const lines = wrappedLines(sanitizeDisplay(question.text), width);
     const pageSize = this.questionPageSize();
     const maxOffset = Math.max(0, lines.length - pageSize);
     this.questionOffset = Math.min(this.questionOffset, maxOffset);
@@ -845,7 +1054,8 @@ class AskWizard implements Component, Focusable {
     const start = this.questionOffset + 1;
     const end = Math.min(lines.length, this.questionOffset + pageSize);
     const detail = lines.length > pageSize ? `${start}–${end} / ${lines.length}` : "";
-    const output = [this.sectionHeader("Question", width, detail)];
+    const heading = question.header !== undefined ? sanitizeDisplayLine(question.header) : "Question";
+    const output = [this.sectionHeader(heading, width, detail)];
     for (const line of page) output.push(fitLine(this.theme.fg("text", this.theme.bold(line)), width));
     if (lines.length > pageSize) {
       output.push(fitLine(this.theme.fg("muted", "Shift+PageUp/PageDown to read more"), width));
@@ -867,7 +1077,7 @@ class AskWizard implements Component, Focusable {
     const question = this.selectedQuestion();
     const output = [...this.renderQuestionText(width), "", this.sectionHeader("Additional context", width)];
     const placeholder = sanitizeDisplay(question.commentPlaceholder ?? DEFAULT_COMMENT_PLACEHOLDER);
-    if ((this.editor?.getText() ?? "").length === 0) {
+    if ((this.editor?.getExpandedText() ?? "").length === 0) {
       for (const line of wrappedLines(placeholder, Math.max(1, width - 2))) {
         output.push(fitLine(this.theme.fg("dim", `  ${line}`), width));
       }
@@ -878,11 +1088,43 @@ class AskWizard implements Component, Focusable {
     return output;
   }
 
+  private renderText(width: number): string[] {
+    const question = this.selectedQuestion();
+    const output = [...this.renderQuestionText(width), "", this.sectionHeader("Answer", width)];
+    const placeholder = sanitizeDisplay(question.placeholder ?? DEFAULT_TEXT_PLACEHOLDER);
+    if ((this.editor?.getExpandedText() ?? "").length === 0) {
+      for (const line of wrappedLines(placeholder, Math.max(1, width - 2))) {
+        output.push(fitLine(this.theme.fg("dim", `  ${line}`), width));
+      }
+    }
+    output.push(...(this.editor?.render(width) ?? []).map((line) => fitLine(line, width)));
+    const count = countCharacters(this.editor?.getExpandedText() ?? "");
+    output.push(this.composeSides("", this.theme.fg(count >= ASK_LIMITS.textAnswer ? "warning" : "muted", `${count} / ${ASK_LIMITS.textAnswer}`), width));
+    return output;
+  }
+
   private footer(width: number): string {
+    if (this.mode === "text") {
+      if (this.textActionFocus) {
+        return fitLine(
+          keyHint("tui.select.up", "move")
+            + this.theme.fg("dim", " · ")
+            + keyHint("tui.select.confirm", "activate")
+            + this.theme.fg("dim", " · tab/esc editor"),
+          width,
+        );
+      }
+      return fitLine(
+        keyHint("tui.select.confirm", "submit")
+          + this.theme.fg("dim", " · tab actions · ")
+          + keyHint("tui.select.cancel", "cancel"),
+        width,
+      );
+    }
     if (this.mode === "comment") {
       return fitLine(
         keyHint("tui.select.confirm", "save")
-          + this.theme.fg("dim", " · shift+enter newline · ")
+          + this.theme.fg("dim", " · tab save · ")
           + keyHint("tui.select.cancel", "back"),
         width,
       );
@@ -903,6 +1145,7 @@ class AskWizard implements Component, Focusable {
     const output = [...this.renderHeader(safeWidth), ""];
     if (this.mode === "question") output.push(...this.renderQuestion(safeWidth));
     else if (this.mode === "comment") output.push(...this.renderComment(safeWidth));
+    else if (this.mode === "text") output.push(...this.renderText(safeWidth));
     else if (this.mode === "review") output.push(...this.renderReview(safeWidth));
     else {
       output.push(fitLine(this.theme.fg("warning", this.theme.bold("Discard this questionnaire?")), safeWidth));
@@ -918,7 +1161,13 @@ class AskWizard implements Component, Focusable {
         output.push(fitLine(`${prefix}${this.theme.fg("error", line)}`, safeWidth));
       });
     }
-    if (this.mode !== "comment") output.push(...this.renderCommandBar(safeWidth));
+    if (this.mode === "text") {
+      const entries = this.textActionEntries();
+      const focusedId = this.textActionFocus ? entries.items[this.textActionIndex]?.value : undefined;
+      output.push(...this.renderCommandBar(safeWidth, entries.items, focusedId));
+    } else if (this.mode !== "comment") {
+      output.push(...this.renderCommandBar(safeWidth));
+    }
     output.push("", this.footer(safeWidth));
     return output.map((line) => fitLine(fitLine(line, safeWidth), terminalWidth));
   }
@@ -926,9 +1175,19 @@ class AskWizard implements Component, Focusable {
   handleInput(data: string): void {
     if (this.finished) return;
     if (this.mode === "comment") {
-      if (this.keybindings.matches(data, "tui.select.cancel")) this.cancelCommentEdit();
-      else this.editor?.handleInput(data);
+      if (this.keybindings.matches(data, "tui.select.cancel")) {
+        this.cancelCommentEdit();
+      } else if (matchesKey(data, "tab") || data === "\t") {
+        this.saveComment(this.editor?.getExpandedText() ?? "");
+        return;
+      } else {
+        this.editor?.handleInput(data);
+      }
       this.tui.requestRender();
+      return;
+    }
+    if (this.mode === "text") {
+      this.handleTextInput(data);
       return;
     }
 
@@ -990,6 +1249,9 @@ export async function promptQuestions(
   onProgress?: (progress: AskProgress) => void,
 ): Promise<PromptOutcome> {
   if (signal?.aborted) return { status: "cancelled", reason: "aborted" };
+  if (typeof ui?.custom !== "function") {
+    throw new AskUiUnavailableError("Custom UI is unavailable");
+  }
 
   let close: ((outcome: PromptOutcome) => void) | undefined;
   let aborted = false;
@@ -1000,11 +1262,15 @@ export async function promptQuestions(
   signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    return await ui.custom<PromptOutcome>((tui, theme, keybindings, done) => {
+    const outcome = await ui.custom<PromptOutcome>((tui, theme, keybindings, done) => {
       close = done;
       if (aborted || signal?.aborted) done({ status: "cancelled", reason: "aborted" });
       return new AskWizard(questions, tui, theme, keybindings, done, onProgress);
     });
+    if (!isPromptOutcome(outcome, questions.length)) {
+      throw new AskUiUnavailableError("Custom UI did not return a prompt outcome");
+    }
+    return outcome;
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
