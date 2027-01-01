@@ -265,7 +265,7 @@ test("text questions return compact JSON v1 with selected [] and optional text",
   assert.equal(result.details.skippedCount, 1);
 });
 
-test("ask validates text-only fields and header bounds before opening the UI", async () => {
+test("ask validates header, text placeholder, and comment bounds before opening the UI", async () => {
   let promptCalls = 0;
   let notifications = 0;
   const definition = createAskToolDefinition({ question() { notifications += 1; } }, {
@@ -273,14 +273,11 @@ test("ask validates text-only fields and header bounds before opening the UI", a
   });
 
   const cases = [
-    [{ id: "h", text: "Q", type: "single", header: "   ", options: [{ value: "a", label: "A" }] }, /header must not be blank/],
     [{ id: "h", text: "Q", type: "single", header: "x".repeat(25), options: [{ value: "a", label: "A" }] }, /header must be at most 24/],
     [{ id: "h", text: "Q", type: "single", header: "two\nlines", options: [{ value: "a", label: "A" }] }, /header contains unsupported control/],
-    [{ id: "p", text: "Q", type: "single", placeholder: "Nope", options: [{ value: "a", label: "A" }] }, /placeholder is only allowed for type text/],
-    [{ id: "o", text: "Q", type: "text", options: [{ value: "a", label: "A" }] }, /options is not allowed for type text/],
-    [{ id: "c", text: "Q", type: "text", allowComment: true }, /allowComment and commentPlaceholder are not allowed/],
-    [{ id: "c", text: "Q", type: "text", commentPlaceholder: "Why?" }, /allowComment and commentPlaceholder are not allowed/],
-    [{ id: "p", text: "Q", type: "text", placeholder: "  " }, /placeholder must not be blank/],
+    [{ id: "m", text: "Q", type: "single" }, /options must contain between 1 and 20 items/],
+    [{ id: "c", text: "Q", type: "single", allowComment: true, commentPlaceholder: "x".repeat(201), options: [{ value: "a", label: "A" }] }, /commentPlaceholder must be at most 200/],
+    [{ id: "c", text: "Q", type: "single", allowComment: true, commentPlaceholder: "bad\tvalue", options: [{ value: "a", label: "A" }] }, /commentPlaceholder contains unsupported control/],
     [{ id: "p", text: "Q", type: "text", placeholder: "x".repeat(201) }, /placeholder must be at most 200/],
     [{ id: "p", text: "Q", type: "text", placeholder: "bad\tvalue" }, /placeholder contains unsupported control/],
     [{ id: "t", text: "Q", type: "choice", options: [{ value: "a", label: "A" }] }, /type must be single, multi, or text/],
@@ -294,6 +291,137 @@ test("ask validates text-only fields and header bounds before opening the UI", a
   }
   assert.equal(promptCalls, 0);
   assert.equal(notifications, 0);
+});
+
+test("ask accepts fully populated provider questions and blank optional strings", async () => {
+  let receivedQuestions;
+  const definition = createAskToolDefinition(undefined, {
+    async prompt(_ui, questions) {
+      receivedQuestions = questions;
+      return {
+        status: "submitted",
+        drafts: [
+          { selected: ["a"], skipped: false, completed: true },
+          { selected: ["b"], skipped: false, completed: true },
+          { selected: [], text: "explained", skipped: false, completed: true },
+          { selected: [], skipped: true, completed: true },
+        ],
+      };
+    },
+  });
+
+  const result = await definition.execute("ask-filled", { questions: [
+    {
+      id: "single-filled",
+      text: "Pick one",
+      type: "single",
+      header: "Mode",
+      options: [{ value: "a", label: "A" }],
+      placeholder: "ignored placeholder",
+      allowComment: false,
+      commentPlaceholder: "x".repeat(300),
+      required: true,
+    },
+    {
+      id: "multi-filled",
+      text: "Pick many",
+      type: "multi",
+      header: "   ",
+      options: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+      placeholder: "",
+      allowComment: true,
+      commentPlaceholder: "  ",
+      required: false,
+    },
+    {
+      id: "text-filled",
+      text: "Explain",
+      type: "text",
+      header: "Notes",
+      options: [{ value: "x", label: "X" }],
+      placeholder: "Type here",
+      allowComment: true,
+      commentPlaceholder: "x".repeat(300),
+      required: true,
+    },
+    {
+      id: "text-blank",
+      text: "More",
+      type: "text",
+      header: "",
+      options: [],
+      placeholder: "  ",
+      allowComment: false,
+      commentPlaceholder: "",
+      required: false,
+    },
+  ] }, undefined, undefined, context());
+
+  assert.equal(result.isError, undefined);
+  assert.equal(receivedQuestions.length, 4);
+  assert.equal(receivedQuestions[0].header, "Mode");
+  assert.equal(receivedQuestions[0].placeholder, undefined);
+  assert.equal(receivedQuestions[0].commentPlaceholder, undefined);
+  assert.equal(receivedQuestions[0].allowComment, false);
+  assert.deepEqual(receivedQuestions[0].options.map((option) => option.value), ["a"]);
+
+  assert.equal(receivedQuestions[1].header, undefined);
+  assert.equal(receivedQuestions[1].placeholder, undefined);
+  assert.equal(receivedQuestions[1].commentPlaceholder, undefined);
+  assert.equal(receivedQuestions[1].allowComment, true);
+  assert.equal(receivedQuestions[1].required, false);
+
+  assert.equal(receivedQuestions[2].header, "Notes");
+  assert.equal(receivedQuestions[2].placeholder, "Type here");
+  assert.deepEqual(receivedQuestions[2].options, []);
+  assert.equal(receivedQuestions[2].allowComment, false);
+  assert.equal(receivedQuestions[2].commentPlaceholder, undefined);
+
+  assert.equal(receivedQuestions[3].header, undefined);
+  assert.equal(receivedQuestions[3].placeholder, undefined);
+  assert.equal(receivedQuestions[3].allowComment, false);
+  assert.equal(receivedQuestions[3].required, false);
+  assert.equal(receivedQuestions[3].commentPlaceholder, undefined);
+});
+
+test("ask rejects malformed submitted drafts with a controlled UI error", async () => {
+  const malformed = [
+    [{}],
+    [{ selected: ["a"], skipped: false }],
+    [{ selected: ["a"], skipped: false, completed: "yes" }],
+    [{ selected: "a", skipped: false, completed: true }],
+    [{ selected: [1], skipped: false, completed: true }],
+    [{ selected: [], comment: 5, skipped: false, completed: true }],
+    [{ selected: [], text: 5, skipped: false, completed: true }],
+    [{ selected: [], skipped: "no", completed: true }],
+    [],
+  ];
+  for (const drafts of malformed) {
+    const definition = createAskToolDefinition(undefined, {
+      async prompt() { return { status: "submitted", drafts }; },
+    });
+    const result = await definition.execute("ask-drafts", { questions: validQuestions() }, undefined, undefined, context());
+    assert.equal(result.isError, true);
+    assert.equal(parse(result).error.code, "ASK_UI_UNAVAILABLE");
+    assert.doesNotMatch(parse(result).error.message, /TypeError|Cannot read/);
+  }
+
+  const mismatched = createAskToolDefinition(undefined, {
+    async prompt() {
+      return {
+        status: "submitted",
+        drafts: [{ selected: ["a"], skipped: false, completed: true }],
+      };
+    },
+  });
+  const mismatchResult = await mismatched.execute("ask-length", {
+    questions: [
+      { id: "one", text: "One", type: "single", options: [{ value: "a", label: "A" }] },
+      { id: "two", text: "Two", type: "single", options: [{ value: "b", label: "B" }] },
+    ],
+  }, undefined, undefined, context());
+  assert.equal(mismatchResult.isError, true);
+  assert.equal(parse(mismatchResult).error.code, "ASK_UI_UNAVAILABLE");
 });
 
 test("ask rejects non-TUI modes and unavailable custom UI without leaking TypeError", async () => {

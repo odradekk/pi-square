@@ -147,6 +147,8 @@ class AskWizard implements Component, Focusable {
   private commentBeforeEdit?: string;
   private lastValidComment = "";
   private lastValidText = "";
+  private allowInvalidCommentEdit = false;
+  private allowInvalidTextEdit = false;
   private textActionFocus = false;
   private textActionIndex = 0;
   private textActionFocusBeforeCancel?: boolean;
@@ -348,15 +350,16 @@ class AskWizard implements Component, Focusable {
     editor.focused = this._focused;
     editor.onChange = (value) => {
       const message = validateAnswerText(value);
-      if (message) {
+      if (message && !this.allowInvalidTextEdit) {
         editor.setText(this.lastValidText);
         this.validationMessage = message;
       } else {
+        this.allowInvalidTextEdit = Boolean(message);
         this.lastValidText = value;
         draft.text = value.trim().length > 0 ? value : undefined;
         draft.skipped = false;
         draft.completed = false;
-        this.validationMessage = undefined;
+        this.validationMessage = message;
       }
       this.tui.requestRender();
     };
@@ -365,16 +368,25 @@ class AskWizard implements Component, Focusable {
     this.mode = "text";
     this.textActionFocus = false;
     this.textActionIndex = 0;
+    this.allowInvalidTextEdit = false;
     this.validationMessage = undefined;
   }
 
   private submitText(submitted?: string): void {
     const question = this.selectedQuestion();
     const draft = this.selectedDraft();
-    const raw = submitted ?? this.editor?.getText() ?? draft.text ?? "";
+    const raw = submitted ?? this.editor?.getExpandedText() ?? this.editor?.getText() ?? draft.text ?? "";
     const message = validateAnswerText(raw);
     if (message) {
+      this.lastValidText = raw;
+      this.allowInvalidTextEdit = true;
+      if (raw.trim().length > 0) {
+        draft.text = raw;
+        draft.skipped = false;
+        draft.completed = false;
+      }
       this.validationMessage = message;
+      if (this.editor) this.editor.setText(raw);
       this.tui.requestRender();
       return;
     }
@@ -386,6 +398,7 @@ class AskWizard implements Component, Focusable {
     draft.text = raw;
     draft.skipped = false;
     draft.completed = true;
+    this.allowInvalidTextEdit = false;
     this.validationMessage = undefined;
     this.moveForward();
   }
@@ -591,6 +604,7 @@ class AskWizard implements Component, Focusable {
     const draft = this.selectedDraft();
     this.commentBeforeEdit = draft.comment;
     this.lastValidComment = draft.comment ?? "";
+    this.allowInvalidCommentEdit = false;
     const editor = new Editor(this.tui, {
       borderColor: (text) => this.theme.fg("border", text),
       selectList: getSelectListTheme(),
@@ -599,12 +613,13 @@ class AskWizard implements Component, Focusable {
     editor.focused = this._focused;
     editor.onChange = (value) => {
       const message = validateComment(value);
-      if (message) {
+      if (message && !this.allowInvalidCommentEdit) {
         editor.setText(this.lastValidComment);
         this.validationMessage = message;
       } else {
+        this.allowInvalidCommentEdit = Boolean(message);
         this.lastValidComment = value;
-        this.validationMessage = undefined;
+        this.validationMessage = message;
       }
       this.tui.requestRender();
     };
@@ -619,7 +634,10 @@ class AskWizard implements Component, Focusable {
   private saveComment(value: string): void {
     const message = validateComment(value);
     if (message) {
+      this.lastValidComment = value;
+      this.allowInvalidCommentEdit = true;
       this.validationMessage = message;
+      if (this.editor) this.editor.setText(value);
       this.tui.requestRender();
       return;
     }
@@ -627,6 +645,7 @@ class AskWizard implements Component, Focusable {
     draft.comment = value.trim().length > 0 ? value : undefined;
     draft.skipped = false;
     draft.completed = false;
+    this.allowInvalidCommentEdit = false;
     this.mode = "question";
     this.editor = undefined;
     this.validationMessage = undefined;
@@ -638,6 +657,7 @@ class AskWizard implements Component, Focusable {
   private cancelCommentEdit(): void {
     this.selectedDraft().comment = this.commentBeforeEdit;
     this.editor = undefined;
+    this.allowInvalidCommentEdit = false;
     this.mode = "question";
     this.validationMessage = undefined;
     this.rebuildQuestionList("comment");
@@ -1093,7 +1113,7 @@ class AskWizard implements Component, Focusable {
             + this.theme.fg("dim", " · ")
             + keyHint("tui.select.confirm", "activate")
             + this.theme.fg("dim", " · tab editor · ")
-            + keyHint("tui.select.cancel", "cancel"),
+            + keyHint("tui.select.cancel", "back to editor"),
           width,
         );
       }
@@ -1158,8 +1178,14 @@ class AskWizard implements Component, Focusable {
   handleInput(data: string): void {
     if (this.finished) return;
     if (this.mode === "comment") {
-      if (this.keybindings.matches(data, "tui.select.cancel")) this.cancelCommentEdit();
-      else this.editor?.handleInput(data);
+      if (this.keybindings.matches(data, "tui.select.cancel")) {
+        this.cancelCommentEdit();
+      } else if (matchesKey(data, "tab") || data === "\t") {
+        this.saveComment(this.editor?.getExpandedText() ?? "");
+        return;
+      } else {
+        this.editor?.handleInput(data);
+      }
       this.tui.requestRender();
       return;
     }

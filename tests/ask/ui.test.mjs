@@ -532,6 +532,8 @@ function questions(input) {
   assert.match(recorder.text(60), /Optional context/);
   recorder.input("\t");
   assert.match(recorder.text(60), /move.*activate/);
+  assert.match(recorder.text(60), /back to editor/);
+  assert.doesNotMatch(recorder.text(60), /cancel/);
   recorder.input("\r");
   assert.match(recorder.text(60), /Pick mode/);
 
@@ -624,3 +626,195 @@ function questions(input) {
 }
 
 console.log("session UI tests: ask wizard passed");
+
+const { initTheme } = await import("@earendil-works/pi-coding-agent");
+const { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } = await import("@earendil-works/pi-tui");
+initTheme();
+const realKeybindings = new KeybindingsManager(TUI_KEYBINDINGS);
+setKeybindings(realKeybindings);
+const realJiti = jiti(import.meta.url, { moduleCache: false });
+const { promptQuestions: realPromptQuestions } = realJiti(join(packageRoot, "src", "ask-user", "prompt.ts"));
+const { normalizeQuestions: realNormalizeQuestions } = realJiti(join(packageRoot, "src", "ask-user", "validation.ts"));
+const realThemePath = pathToFileURL(join(
+  packageRoot,
+  "node_modules",
+  "@earendil-works",
+  "pi-coding-agent",
+  "dist",
+  "modes",
+  "interactive",
+  "theme",
+  "theme.js",
+)).href;
+const { loadThemeFromPath } = await import(realThemePath);
+const realTheme = loadThemeFromPath(join(
+  packageRoot,
+  "node_modules",
+  "@earendil-works",
+  "pi-coding-agent",
+  "dist",
+  "modes",
+  "interactive",
+  "theme",
+  "dark.json",
+));
+
+function createRealRecorder() {
+  let panel;
+  const tui = { terminal: { rows: 30, columns: 80 }, requestRender() {} };
+  const ui = {
+    custom(factory) {
+      return new Promise((resolve) => {
+        panel = factory(tui, realTheme, realKeybindings, (result) => {
+          panel = undefined;
+          resolve(result);
+        });
+      });
+    },
+  };
+  return {
+    ui,
+    input(data) {
+      assert.ok(panel, "real Pi Editor panel must be active");
+      panel.handleInput(data);
+    },
+    text(width = 80) {
+      assert.ok(panel, "real Pi Editor panel must be active");
+      return panel.render(width).join("\n");
+    },
+  };
+}
+
+function paste(text) {
+  return `\x1b[200~${text}\x1b[201~`;
+}
+
+// Real Pi Editor large paste submitted through the Tab action bar expands past markers.
+{
+  const recorder = createRealRecorder();
+  const pasted = "p".repeat(1_500);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-paste-tab",
+    text: "Paste a long answer",
+    type: "text",
+  }]));
+  recorder.input(paste(pasted));
+  assert.match(recorder.text(80), /\[paste #1 1500 chars\]/);
+  recorder.input("\t");
+  recorder.input("\r");
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], text: pasted, skipped: false, completed: true }],
+  });
+}
+
+// Real Pi Editor large comment paste also submits expanded text through Tab and Enter.
+{
+  const recorder = createRealRecorder();
+  const pasted = "c".repeat(1_500);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-comment-paste-tab",
+    text: "Pick with comment",
+    type: "single",
+    options: [{ value: "x", label: "X" }],
+    allowComment: true,
+  }]));
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  recorder.input(paste(pasted));
+  recorder.input("\t");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], comment: pasted, skipped: false, completed: true }],
+  });
+}
+
+// Real Pi Editor large pastes submitted with Enter also expand markers.
+{
+  const recorder = createRealRecorder();
+  const pasted = "e".repeat(1_500);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-paste-enter",
+    text: "Paste with Enter",
+    type: "text",
+  }]));
+  recorder.input(paste(pasted));
+  recorder.input("\r");
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], text: pasted, skipped: false, completed: true }],
+  });
+}
+{
+  const recorder = createRealRecorder();
+  const pasted = "f".repeat(1_500);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-comment-paste-enter",
+    text: "Pick with comment via Enter",
+    type: "single",
+    options: [{ value: "x", label: "X" }],
+    allowComment: true,
+  }]));
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  recorder.input(paste(pasted));
+  recorder.input("\r");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], comment: pasted, skipped: false, completed: true }],
+  });
+}
+
+// Rejected oversized text submission restores the expanded editor content.
+{
+  const recorder = createRealRecorder();
+  const tooLong = "y".repeat(4_001);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-text-oversize",
+    text: "Bound the answer",
+    type: "text",
+  }]));
+  recorder.input(paste(tooLong));
+  recorder.input("\r");
+  assert.match(recorder.text(80), /at most 4000 characters/);
+  assert.match(recorder.text(80), /4001 \/ 4000/);
+  recorder.input("\x7f");
+  assert.match(recorder.text(80), /4000 \/ 4000/);
+  recorder.input("\t");
+  recorder.input("\r");
+  const outcome = await pending;
+  assert.equal(outcome.status, "submitted");
+  assert.equal(outcome.drafts[0].text, "y".repeat(4_000));
+}
+
+// Rejected oversized comment submission restores the expanded editor content.
+{
+  const recorder = createRealRecorder();
+  const tooLong = "z".repeat(4_001);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([{
+    id: "real-comment-oversize",
+    text: "Bound the comment",
+    type: "single",
+    options: [{ value: "x", label: "X" }],
+    allowComment: true,
+  }]));
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  recorder.input(paste(tooLong));
+  recorder.input("\r");
+  assert.match(recorder.text(80), /at most 4000 characters/);
+  assert.match(recorder.text(80), /4001 \/ 4000/);
+  recorder.input("\x7f");
+  assert.match(recorder.text(80), /4000 \/ 4000/);
+  recorder.input("\t");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  const outcome = await pending;
+  assert.equal(outcome.status, "submitted");
+  assert.equal(outcome.drafts[0].comment, "z".repeat(4_000));
+}
+console.log("ask real Pi Editor paste tests: OK");

@@ -41,6 +41,19 @@ function validateString(
   if (controls.test(value)) throw new AskValidationError(`${field} contains unsupported control characters`);
 }
 
+function normalizeOptionalString(
+  value: unknown,
+  field: string,
+  maximum: number,
+  controls: RegExp = DISPLAY_CONTROLS,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new AskValidationError(`${field} must be a string`);
+  if (value.trim().length === 0) return undefined;
+  validateString(value, field, maximum, controls);
+  return value;
+}
+
 function normalizeOptions(question: Question & { options: unknown }, prefix: string): QuestionOption[] {
   if (!Array.isArray(question.options) || question.options.length < 1 || question.options.length > ASK_LIMITS.options) {
     throw new AskValidationError(`${prefix}.options must contain between 1 and ${ASK_LIMITS.options} items`);
@@ -86,9 +99,6 @@ export function normalizeQuestions(input: Question[]): NormalizedQuestion[] {
     if (question.type !== "single" && question.type !== "multi" && question.type !== "text") {
       throw new AskValidationError(`${prefix}.type must be single, multi, or text`);
     }
-    if (question.header !== undefined) {
-      validateString(question.header, `${prefix}.header`, ASK_LIMITS.header, MACHINE_CONTROLS);
-    }
     if (question.required !== undefined && typeof question.required !== "boolean") {
       throw new AskValidationError(`${prefix}.required must be a boolean`);
     }
@@ -96,18 +106,24 @@ export function normalizeQuestions(input: Question[]): NormalizedQuestion[] {
       throw new AskValidationError(`${prefix}.allowComment must be a boolean`);
     }
     const required = question.required ?? true;
-    const header = question.header !== undefined ? { header: question.header } : {};
+    const headerValue = normalizeOptionalString(
+      question.header,
+      `${prefix}.header`,
+      ASK_LIMITS.header,
+      MACHINE_CONTROLS,
+    );
+    const header = headerValue !== undefined ? { header: headerValue } : {};
 
     if (question.type === "text") {
-      if (question.options !== undefined) {
-        throw new AskValidationError(`${prefix}.options is not allowed for type text; use placeholder for free-text answers`);
-      }
-      if (question.allowComment === true || question.commentPlaceholder !== undefined) {
-        throw new AskValidationError(`${prefix}.allowComment and commentPlaceholder are not allowed for type text; type text is already free-text input, use placeholder`);
-      }
-      if (question.placeholder !== undefined) {
-        validateString(question.placeholder, `${prefix}.placeholder`, ASK_LIMITS.placeholder, MACHINE_CONTROLS);
-      }
+      // Providers such as OpenAI Responses populate every declared schema
+      // property. Sibling branch fields and blank optional strings are ignored
+      // so a text question stays usable with a fully filled schema object.
+      const placeholder = normalizeOptionalString(
+        question.placeholder,
+        `${prefix}.placeholder`,
+        ASK_LIMITS.placeholder,
+        MACHINE_CONTROLS,
+      );
       return {
         id: question.id,
         text: question.text,
@@ -116,26 +132,20 @@ export function normalizeQuestions(input: Question[]): NormalizedQuestion[] {
         options: [],
         allowComment: false,
         required,
-        ...(question.placeholder !== undefined ? { placeholder: question.placeholder } : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
       };
     }
 
-    if (question.placeholder !== undefined) {
-      throw new AskValidationError(`${prefix}.placeholder is only allowed for type text; use commentPlaceholder for single and multi questions`);
-    }
     const options = normalizeOptions(question as Question & { options: unknown }, prefix);
-
-    if (question.commentPlaceholder !== undefined) {
-      validateString(
+    const allowComment = question.allowComment ?? false;
+    const commentPlaceholder = allowComment
+      ? normalizeOptionalString(
         question.commentPlaceholder,
         `${prefix}.commentPlaceholder`,
         ASK_LIMITS.commentPlaceholder,
         MACHINE_CONTROLS,
-      );
-      if (question.allowComment !== true) {
-        throw new AskValidationError(`${prefix}.commentPlaceholder requires allowComment: true`);
-      }
-    }
+      )
+      : undefined;
 
     return {
       id: question.id,
@@ -143,9 +153,9 @@ export function normalizeQuestions(input: Question[]): NormalizedQuestion[] {
       type: question.type,
       ...header,
       options,
-      allowComment: question.allowComment ?? false,
+      allowComment,
       required,
-      ...(question.commentPlaceholder !== undefined ? { commentPlaceholder: question.commentPlaceholder } : {}),
+      ...(commentPlaceholder !== undefined ? { commentPlaceholder } : {}),
     };
   });
 }

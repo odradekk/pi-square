@@ -22,15 +22,19 @@ boundary from [ADR-0023](0023-retire-tui-beautification.md).
 - `questions[].type` becomes `StringEnum(["single", "multi", "text"] as const)`
   so the serialized schema exposes `enum` and no `anyOf`.
 - `type: "text"` supplies free-text answers without adding a `preview` field.
-  It rejects `options`, `allowComment: true`, and `commentPlaceholder`;
-  option-only questions reject `placeholder`. `allowComment` and
-  `commentPlaceholder` keep their existing behavior on `single` and `multi`.
+  Because OpenAI Responses API clients populate every declared schema
+  property, unused branch-specific fields are silently ignored instead of
+  rejected: `text` ignores `options`, `allowComment`, and `commentPlaceholder`;
+  `single` and `multi` ignore `placeholder`, and apply `commentPlaceholder`
+  only when `allowComment` is `true`. Blank optional strings (`header`,
+  `placeholder`, `commentPlaceholder`) are treated as unset. Non-empty
+  optional values still enforce their length and control-character bounds.
 - An optional `header` (hard limit 24 characters, prompt guidance recommends
   12) provides a compact label for the step header and multi-question review
-  page. An optional `placeholder` (200 characters) is valid only for `text`.
-- All combinations, lengths, and control-character rules are validated before
-  the wizard opens, so invalid input fails closed without emitting progress or
-  a notification.
+  page. An optional `placeholder` (200 characters) applies only to `text`.
+- Option questions still require 1–20 options with unique values, and lengths,
+  control characters, and duplicate ids are validated before the wizard opens,
+  so invalid input fails closed without emitting progress or a notification.
 - Submitted text answers add `text` only when the user answered and did not
   skip; `single` and `multi` answer objects keep their existing fields. The
   response keeps the complete JSON v1 shape, serialized as compact
@@ -49,8 +53,17 @@ boundary from [ADR-0023](0023-retire-tui-beautification.md).
   with trimmed non-empty validation for required questions; optional questions
   expose Skip through the Tab-focused action bar, non-first questions expose
   Back, and Escape requests cancellation with confirmation when a draft exists.
-  Multiline input, placeholders, Back, review return, abort, and draft privacy
-  in progress updates follow the existing wizard rules.
+  Both text and comment submissions read the editor's expanded text, so a Pi
+  editor paste marker never becomes an answer; the comment editor also saves
+  with Tab. When length or control validation rejects a submission, the
+  expanded content is restored into the editor for correction. Multiline input,
+  placeholders, Back, review return, abort, and draft privacy in progress
+  updates follow the existing wizard rules.
+- The tool validates the returned prompt outcome strictly: submitted drafts
+  must match the question count and carry string-array `selected`, optional
+  string `comment` and `text`, boolean `skipped`, and boolean `completed`
+  fields. Malformed or partial drafts return `ASK_UI_UNAVAILABLE` instead of
+  producing an incomplete JSON v1 payload.
 - When a `header` is present, the question section heading and multi-question
   review row use it as the compact label through `sanitizeDisplayLine`; the
   review detail keeps the full question text.

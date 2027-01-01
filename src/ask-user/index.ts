@@ -51,17 +51,17 @@ const QuestionSchema = Type.Object({
     description: "single = pick one, multi = pick any number, text = free-text answer",
   }),
   header: Type.Optional(Type.String({
-    description: "Optional short label for the step header and review page (recommended up to 12 characters)",
+    description: "Optional short label for the step header and review page (recommended up to 12 characters); blank is treated as unset",
     minLength: 1,
     maxLength: ASK_LIMITS.header,
   })),
   options: Type.Optional(Type.Array(OptionSchema, {
-    description: "Available choices; required for single and multi, not allowed for text",
+    description: "Available choices; required for single and multi, ignored for text",
     minItems: 1,
     maxItems: ASK_LIMITS.options,
   })),
   placeholder: Type.Optional(Type.String({
-    description: "Placeholder text for the free-text editor when type is text",
+    description: "Placeholder text for the free-text editor when type is text; ignored for single and multi",
     minLength: 1,
     maxLength: ASK_LIMITS.placeholder,
   })),
@@ -70,7 +70,7 @@ const QuestionSchema = Type.Object({
     default: false,
   })),
   commentPlaceholder: Type.Optional(Type.String({
-    description: "Placeholder text for the optional comment editor",
+    description: "Placeholder text for the optional comment editor; used only when allowComment is true",
     minLength: 1,
     maxLength: ASK_LIMITS.commentPlaceholder,
   })),
@@ -109,11 +109,23 @@ function safeReason(error: unknown): string {
     .slice(0, 1_000) || "Unknown ask UI failure";
 }
 
-function isPromptOutcome(value: unknown): value is PromptOutcome {
-  if (!value || typeof value !== "object") return false;
+function isAnswerDraft(value: unknown): value is AnswerDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const draft = value as Record<string, unknown>;
+  if (!Array.isArray(draft.selected) || !draft.selected.every((item) => typeof item === "string")) return false;
+  if (draft.comment !== undefined && typeof draft.comment !== "string") return false;
+  if (draft.text !== undefined && typeof draft.text !== "string") return false;
+  if (typeof draft.skipped !== "boolean" || typeof draft.completed !== "boolean") return false;
+  return true;
+}
+
+function isPromptOutcome(value: unknown, expectedDrafts?: number): value is PromptOutcome {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const outcome = value as { status?: unknown; reason?: unknown; drafts?: unknown };
   if (outcome.status === "cancelled") return outcome.reason === "user" || outcome.reason === "aborted";
-  return outcome.status === "submitted" && Array.isArray(outcome.drafts);
+  if (outcome.status !== "submitted" || !Array.isArray(outcome.drafts)) return false;
+  if (expectedDrafts !== undefined && outcome.drafts.length !== expectedDrafts) return false;
+  return outcome.drafts.every(isAnswerDraft);
 }
 
 function buildSubmittedAnswers(questions: NormalizedQuestion[], drafts: AnswerDraft[]): SubmittedAnswer[] {
@@ -204,14 +216,15 @@ export function createAskToolDefinition(
     description:
       "Present one to ten interactive questions in a reviewable terminal wizard. "
       + "Questions support single-select, multi-select, and free-text (type: \"text\") answers, optional short headers, "
-      + "and optional multiline comments on selection questions. Submitted answers are returned as compact versioned JSON.",
+      + "and optional multiline comments on selection questions. Unused branch-specific fields and blank optional strings "
+      + "are silently ignored so OpenAI Responses API property filling stays valid. Submitted answers are returned as compact versioned JSON.",
     promptSnippet:
       "Use ask when a decision genuinely needs the user's judgment and has enumerable choices or a short free-text answer. "
       + "It supports single-select, multi-select, free-text (type: \"text\"), short headers, optional comments, back navigation, and review.",
     promptGuidelines: [
       "Ask only for decisions that need the user's judgment. If repository code, files, or tool output can confirm the answer, inspect them instead of calling ask.",
       "Group related questions into one ask call instead of interrupting with several consecutive ask calls.",
-      "Use single or multi with 2-6 concise options for enumerable choices, and type \"text\" with placeholder for open-ended input. type \"text\" does not accept options, allowComment, or commentPlaceholder.",
+      "Use single or multi with 2-6 concise options for enumerable choices, and type \"text\" with placeholder for open-ended input. Unused branch-specific fields and blank optional strings (header, placeholder, commentPlaceholder) are silently ignored to stay compatible with OpenAI Responses API property filling.",
       "When an option is recommended, place it first and end its label with (Recommended).",
       "Keep questions concise; optional option descriptions should explain material trade-offs. For yes/no decisions, use concrete consequence labels rather than generic Yes and No.",
       "When asking multiple questions or long question text, provide a short header (at most 12 characters) so the step header and review page stay scannable.",
@@ -267,7 +280,7 @@ export function createAskToolDefinition(
 
       try {
         const outcome = await prompt(ctx.ui, questions, signal, emitProgress);
-        if (!isPromptOutcome(outcome)) {
+        if (!isPromptOutcome(outcome, questions.length)) {
           return errorResult("ASK_UI_UNAVAILABLE", UI_UNAVAILABLE_MESSAGE, questions.length);
         }
         if (outcome.status === "cancelled") return cancelledResult(outcome.reason, questions.length);
