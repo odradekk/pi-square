@@ -2,7 +2,9 @@ import { stripVTControlCharacters } from "node:util";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { sanitizeDisplayLine, truncateCodePoints } from "../core/sanitize";
 import {
+  DEFAULT_TODO_TITLE,
   TODO_ENTRY_TYPE_V2,
   applyTodoAction,
   cloneTodoState,
@@ -86,8 +88,35 @@ export const TodoParamsSchema = Type.Object({
   description: "Manage the current session's bounded, persistent three-state task list",
 });
 
+export const TODO_RECAP_TYPE = "pi-square.todo.recap";
+export const TODO_RECAP_MAX_CHARS = 1_200;
+
 function serialize(value: unknown): string {
-  return JSON.stringify(value, null, 2);
+  return JSON.stringify(value);
+}
+
+function inlineText(value: string): string {
+  return sanitizeDisplayLine(value).replace(/\s+/g, " ").trim();
+}
+
+function buildTodoRecap(state: TodoState): string | undefined {
+  const counts = todoCounts(state.items);
+  if (counts.pending + counts.inProgress === 0) return undefined;
+
+  const title = truncateCodePoints(inlineText(state.title) || DEFAULT_TODO_TITLE, 80);
+  const parts = [
+    `Todo plan "${title}" (${counts.completed}/${counts.total} completed, ${counts.inProgress} in progress, ${counts.pending} pending).`,
+  ];
+  const current = currentTodo(state.items);
+  if (current) {
+    parts.push(`Current: ${current.id} ${truncateCodePoints(inlineText(current.text), 160)}.`);
+  }
+  const pending = state.items.filter((item) => item.status === "pending");
+  if (pending.length > 0) {
+    const items = pending.map((item) => `${item.id} ${truncateCodePoints(inlineText(item.text), 120)}`);
+    parts.push(`Pending: ${items.join("; ")}.`);
+  }
+  return truncateCodePoints(parts.join(" ").replace(/\s+/g, " ").trim(), TODO_RECAP_MAX_CHARS);
 }
 
 function safeMessage(error: unknown): string {
@@ -150,7 +179,9 @@ export function createTodoRuntime(pi: Pick<ExtensionAPI, "appendEntry">): TodoRu
     promptSnippet:
       "Use todo for non-trivial work: set a concise plan, keep one item in progress, check items promptly, and pause when waiting.",
     promptGuidelines: [
+      "Do not create a todo list for simple 1-2 step tasks or pure questions; use todo only for non-trivial multi-step or long-running work.",
       "Before non-trivial multi-step work, call todo with action=set and 2-6 short, verifiable items; the first pending item starts automatically.",
+      "Update status as work progresses; do not skip states or batch-check completed items after the fact.",
       "Complete the current item with action=check; the next pending item starts automatically unless advance is false.",
       "Use action=start to switch current work, action=pause while waiting, action=add for newly discovered work, and action=update only for text or title changes.",
       "Use action=list before replacing an existing list, and action=clear only when abandoning work or when a completed list no longer needs a snapshot.",
@@ -204,5 +235,23 @@ export default function registerTodo(pi: ExtensionAPI): void {
   const runtime = createTodoRuntime(pi);
   pi.on("session_start", (_event, context) => runtime.restore(context));
   pi.on("session_tree", (_event, context) => runtime.restore(context));
+  pi.on("session_compact", (_event, context) => {
+    let recap: string | undefined;
+    try {
+      recap = buildTodoRecap(readTodoState(context));
+    } catch {
+      return;
+    }
+    if (!recap) return;
+    try {
+      pi.sendMessage({
+        customType: TODO_RECAP_TYPE,
+        content: [{ type: "text", text: recap }],
+        display: false,
+      }, { triggerTurn: false });
+    } catch {
+      // A recap must never block compaction or break the session.
+    }
+  });
   pi.registerTool(runtime.tool);
 }

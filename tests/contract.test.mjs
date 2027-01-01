@@ -60,9 +60,21 @@ assert.equal(tools.get("library_docs")?.parameters?.properties?.kind?.anyOf, und
 assert.equal(tools.get("library_docs")?.parameters?.properties?.version?.maxLength, 100);
 assert.equal(tools.get("library_docs")?.parameters?.properties?.language?.maxLength, 40);
 const askTool = tools.get("ask");
+assert.equal(askTool?.parameters?.type, "object");
+assert.equal(askTool?.parameters?.additionalProperties, false);
+assert.equal(askTool?.parameters?.anyOf, undefined);
 assert.equal(askTool?.parameters?.properties?.questions?.maxItems, 10);
-assert.equal(askTool?.parameters?.properties?.questions?.items?.properties?.allowComment?.default, false);
-assert.equal(askTool?.parameters?.properties?.questions?.items?.properties?.required?.default, true);
+const askQuestion = askTool?.parameters?.properties?.questions?.items;
+assert.deepEqual([...askQuestion.properties.type.enum], ["single", "multi", "text"]);
+assert.equal(askQuestion.properties.type.anyOf, undefined);
+assert.equal(askQuestion.properties.header.maxLength, 24);
+assert.equal(askQuestion.properties.placeholder.maxLength, 200);
+assert.equal(askQuestion.properties.options.minItems, 1);
+assert.equal(askQuestion.properties.options.maxItems, 20);
+assert.deepEqual(askQuestion.required, ["id", "text", "type"]);
+assert.equal(askQuestion.additionalProperties, false);
+assert.equal(askQuestion.properties.allowComment.default, false);
+assert.equal(askQuestion.properties.required.default, true);
 const todoTool = tools.get("todo");
 assert.equal(todoTool?.parameters?.type, "object");
 assert.equal(todoTool?.parameters?.anyOf, undefined);
@@ -87,4 +99,5 @@ for (const name of [
   assert.equal(tool?.renderResult, undefined, `${name} must stay renderer-free`);
 }
 assert.equal(events.get("before_agent_start"), undefined, "no extension prompt-replacement handler is registered");
+assert.equal(events.get("session_compact")?.length, 1, "todo registers one compaction recap handler");
 console.log("extension contract tests: OK");

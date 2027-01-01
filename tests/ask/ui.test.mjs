@@ -481,4 +481,146 @@ function questions(input) {
   assert.deepEqual(await pending, { status: "cancelled", reason: "user" });
 }
 
+// Text questions enter the editor directly and require a non-empty answer.
+{
+  const recorder = createUiRecorder();
+  const progress = [];
+  const pending = promptQuestions(recorder.ui, questions([{
+    id: "free",
+    text: "Explain the migration approach",
+    header: "Reason",
+    type: "text",
+    placeholder: "Explain why this is safe",
+    required: true,
+  }]), undefined, (update) => progress.push(update));
+
+  const initial = recorder.text(60);
+  assert.match(initial, /REASON/);
+  assert.match(initial, /Explain why this is safe/);
+  assert.match(initial, /submit/);
+  assert.match(initial, /tab actions/);
+  assert.ok(recorder.render(40).every((line) => visibleWidth(line) <= 40));
+
+  recorder.input("\r");
+  assert.match(recorder.text(60), /Enter a non-empty answer/);
+  for (const character of "line one") recorder.input(character);
+  recorder.input("\x1b[13;2u");
+  for (const character of "line two") recorder.input(character);
+  recorder.input("\r");
+
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], text: "line one\nline two", skipped: false, completed: true }],
+  });
+  assert.ok(progress.length > 0);
+  assert.ok(progress.every((update) => !JSON.stringify(update).includes("line one")));
+}
+
+// Optional text questions can Skip, and non-first text questions can go Back.
+{
+  const recorder = createUiRecorder();
+  const pending = promptQuestions(recorder.ui, questions([
+    { id: "first", text: "Pick mode", type: "single", options: [{ value: "fast", label: "Fast" }] },
+    { id: "notes", text: "Add optional notes", header: "Notes", type: "text", required: false, placeholder: "Optional context" },
+    { id: "last", text: "Pick last", type: "single", options: [{ value: "yes", label: "Yes" }] },
+  ]));
+  recorder.input("\r");
+  pressDown(recorder);
+  recorder.input("\r");
+
+  assert.match(recorder.text(60), /NOTES/);
+  assert.match(recorder.text(60), /Optional context/);
+  recorder.input("\t");
+  assert.match(recorder.text(60), /move.*activate/);
+  recorder.input("\r");
+  assert.match(recorder.text(60), /Pick mode/);
+
+  pressDown(recorder);
+  recorder.input("\r");
+  recorder.input("\t");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  assert.match(recorder.text(60), /Pick last/);
+
+  recorder.input("\r");
+  pressDown(recorder, 2);
+  recorder.input("\r");
+  assert.match(recorder.text(80), /Notes/);
+  assert.match(recorder.text(80), /Skipped/);
+
+  recorder.input("\r");
+  const outcome = await pending;
+  assert.equal(outcome.status, "submitted");
+  assert.deepEqual(outcome.drafts.map((draft) => draft.selected), [["fast"], [], ["yes"]]);
+  assert.equal(outcome.drafts[1].skipped, true);
+}
+
+// Review uses short headers as compact labels while details keep full text.
+{
+  const recorder = createUiRecorder();
+  const pending = promptQuestions(recorder.ui, questions([
+    {
+      id: "scope",
+      text: "Choose the scope for this deliberately long question that truncates on narrow screens",
+      header: "Scope",
+      type: "single",
+      options: [{ value: "all", label: "Everything (Recommended)" }],
+    },
+    {
+      id: "reason",
+      text: "Explain the expected risk",
+      header: "Risk",
+      type: "text",
+      placeholder: "State the risk",
+    },
+  ]));
+  recorder.input("\r");
+  pressDown(recorder);
+  recorder.input("\r");
+  for (const character of "low risk") recorder.input(character);
+  recorder.input("\r");
+
+  const review = recorder.text(80);
+  assert.match(review, /Scope/);
+  assert.match(review, /Risk/);
+  assert.match(review, /Choose the scope/);
+  assert.match(review, /low risk/);
+
+  recorder.input("\r");
+  const outcome = await pending;
+  assert.equal(outcome.status, "submitted");
+  assert.equal(outcome.drafts[1].text, "low risk");
+}
+
+// Dirty text input confirms cancellation, keeps the draft when kept, and abort stays distinct.
+{
+  const recorder = createUiRecorder();
+  const pending = promptQuestions(recorder.ui, questions([{
+    id: "cancel-text",
+    text: "Write something",
+    type: "text",
+  }]));
+  for (const character of "draft value") recorder.input(character);
+  recorder.input("\x1b");
+  assert.match(recorder.text(60), /Discard this questionnaire/);
+  recorder.input("\x1b");
+  assert.match(recorder.text(60), /draft value/);
+  recorder.input("\x1b");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  assert.deepEqual(await pending, { status: "cancelled", reason: "user" });
+}
+{
+  const recorder = createUiRecorder();
+  const controller = new AbortController();
+  const pending = promptQuestions(recorder.ui, questions([{
+    id: "abort-text",
+    text: "Abort text input",
+    type: "text",
+  }]), controller.signal);
+  for (const character of "partial") recorder.input(character);
+  controller.abort();
+  assert.deepEqual(await pending, { status: "cancelled", reason: "aborted" });
+}
+
 console.log("session UI tests: ask wizard passed");

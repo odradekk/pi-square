@@ -8,27 +8,40 @@ export interface QuestionOption {
   description?: string;
 }
 
+export type QuestionType = "single" | "multi" | "text";
+
 /** A question supplied by the tool caller before defaults are applied. */
 export interface Question {
   /** Unique id used in response mapping. */
   id: string;
   /** Question text shown to the user. */
   text: string;
-  /** Selection type. */
-  type: "single" | "multi";
-  /** Available choices. */
-  options: QuestionOption[];
-  /** Whether free-text context can accompany the selection. */
+  /** Selection or free-text input type. */
+  type: QuestionType;
+  /** Optional short label used in the step header and review page. */
+  header?: string;
+  /** Available choices for single and multi questions. */
+  options?: QuestionOption[];
+  /** Whether free-text context can accompany a selection. */
   allowComment?: boolean;
   /** Placeholder shown in the optional comment editor. */
   commentPlaceholder?: string;
-  /** Whether the user must provide a selection or comment. */
+  /** Placeholder shown in the free-text answer editor for type text. */
+  placeholder?: string;
+  /** Whether the user must provide a selection, comment, or text answer. */
   required?: boolean;
 }
 
 /** A validated question with all behavioral defaults applied. */
-export interface NormalizedQuestion extends Omit<Question, "allowComment" | "required"> {
+export interface NormalizedQuestion {
+  id: string;
+  text: string;
+  type: QuestionType;
+  header?: string;
+  options: QuestionOption[];
   allowComment: boolean;
+  commentPlaceholder?: string;
+  placeholder?: string;
   required: boolean;
 }
 
@@ -36,6 +49,7 @@ export interface NormalizedQuestion extends Omit<Question, "allowComment" | "req
 export interface AnswerDraft {
   selected: string[];
   comment?: string;
+  text?: string;
   skipped: boolean;
   completed: boolean;
 }
@@ -51,6 +65,7 @@ export interface SubmittedAnswer {
   questionText: string;
   selected: SelectedAnswerOption[];
   comment?: string;
+  text?: string;
   skipped: boolean;
 }
 

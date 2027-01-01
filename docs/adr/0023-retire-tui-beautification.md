@@ -13,6 +13,11 @@ status: accepted
 > retention statements are historical; shell tools belong to Pi on every
 > platform. This record's retirement of the display layer and themes stays in
 > force.
+> Note: [ADR-0027](0027-ask-text-header-and-todo-compaction-recap.md) adds
+> `ask` free-text and header inputs, compact JSON results for `ask` and `todo`,
+> and a display-hidden todo recap custom message after compaction. This
+> record's retirement of the display layer, todo widget, and custom tool
+> renderers stays in force.
 
 # Retire the TUI beautification layer, themes, and display configuration
 

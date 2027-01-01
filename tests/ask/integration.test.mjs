@@ -74,6 +74,45 @@ async function exerciseTheme(themeName) {
   });
 }
 
+async function exerciseTextTheme(themeName) {
+  let panel;
+  const tui = { terminal: { rows: 30, columns: 80 }, requestRender() {} };
+  const theme = loadThemeFromPath(join(piThemesDir, `${themeName}.json`));
+  const ui = {
+    custom(factory) {
+      return new Promise((resolve) => {
+        panel = factory(tui, theme, keybindings, (result) => {
+          panel = undefined;
+          resolve(result);
+        });
+      });
+    },
+  };
+
+  const pending = promptQuestions(ui, normalizeQuestions([{
+    id: `real-text-${themeName}`,
+    text: "Explain the real component text flow",
+    header: "Reason",
+    type: "text",
+    placeholder: "Type a real explanation",
+  }]));
+
+  assert.ok(panel, "focused text component should mount synchronously");
+  assert.match(panel.render(80).join("\n"), /Type a real explanation/);
+  for (const width of [39, 40, 63, 64, 80, 99, 100, 120]) {
+    assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
+  }
+  for (const character of "real text answer") panel.handleInput(character);
+  panel.handleInput("\r");
+
+  assert.deepEqual(await pending, {
+    status: "submitted",
+    drafts: [{ selected: [], text: "real text answer", skipped: false, completed: true }],
+  });
+}
+
 await exerciseTheme("dark");
 await exerciseTheme("light");
+await exerciseTextTheme("dark");
+await exerciseTextTheme("light");
 console.log("ask real Pi component integration: dark and light themes OK");

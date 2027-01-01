@@ -1,7 +1,8 @@
 import { stripVTControlCharacters } from "node:util";
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { promptQuestions } from "./prompt";
+import { AskUiUnavailableError, promptQuestions } from "./prompt";
 import type {
   AnswerDraft,
   AskCancelledPayload,
@@ -11,6 +12,7 @@ import type {
   AskProgress,
   AskSubmittedPayload,
   NormalizedQuestion,
+  PromptOutcome,
   Question,
   SubmittedAnswer,
 } from "./types";
@@ -45,14 +47,24 @@ const QuestionSchema = Type.Object({
     minLength: 1,
     maxLength: ASK_LIMITS.questionText,
   }),
-  type: Type.Union([Type.Literal("single"), Type.Literal("multi")], {
-    description: "single = pick one, multi = pick any number",
+  type: StringEnum(["single", "multi", "text"] as const, {
+    description: "single = pick one, multi = pick any number, text = free-text answer",
   }),
-  options: Type.Array(OptionSchema, {
-    description: "Available choices",
+  header: Type.Optional(Type.String({
+    description: "Optional short label for the step header and review page (recommended up to 12 characters)",
+    minLength: 1,
+    maxLength: ASK_LIMITS.header,
+  })),
+  options: Type.Optional(Type.Array(OptionSchema, {
+    description: "Available choices; required for single and multi, not allowed for text",
     minItems: 1,
     maxItems: ASK_LIMITS.options,
-  }),
+  })),
+  placeholder: Type.Optional(Type.String({
+    description: "Placeholder text for the free-text editor when type is text",
+    minLength: 1,
+    maxLength: ASK_LIMITS.placeholder,
+  })),
   allowComment: Type.Optional(Type.Boolean({
     description: "Whether the user can add free-text alongside their selection (default: false)",
     default: false,
@@ -63,7 +75,7 @@ const QuestionSchema = Type.Object({
     maxLength: ASK_LIMITS.commentPlaceholder,
   })),
   required: Type.Optional(Type.Boolean({
-    description: "Whether the user must provide a selection or comment (default: true)",
+    description: "Whether the user must provide a selection, comment, or text answer (default: true)",
     default: true,
   })),
 }, { additionalProperties: false });
@@ -87,7 +99,7 @@ interface AskToolDependencies {
 const NO_NOTIFICATIONS: AskUserNotifications = Object.freeze({ question() {} });
 
 function serialize(value: unknown): string {
-  return JSON.stringify(value, null, 2);
+  return JSON.stringify(value);
 }
 
 function safeReason(error: unknown): string {
@@ -97,9 +109,28 @@ function safeReason(error: unknown): string {
     .slice(0, 1_000) || "Unknown ask UI failure";
 }
 
+function isPromptOutcome(value: unknown): value is PromptOutcome {
+  if (!value || typeof value !== "object") return false;
+  const outcome = value as { status?: unknown; reason?: unknown; drafts?: unknown };
+  if (outcome.status === "cancelled") return outcome.reason === "user" || outcome.reason === "aborted";
+  return outcome.status === "submitted" && Array.isArray(outcome.drafts);
+}
+
 function buildSubmittedAnswers(questions: NormalizedQuestion[], drafts: AnswerDraft[]): SubmittedAnswer[] {
   return questions.map((question, index) => {
     const draft = drafts[index] ?? { selected: [], skipped: true, completed: true };
+    if (question.type === "text") {
+      const text = !draft.skipped && typeof draft.text === "string" && draft.text.trim().length > 0
+        ? draft.text
+        : undefined;
+      return {
+        questionId: question.id,
+        questionText: question.text,
+        selected: [],
+        ...(text !== undefined ? { text } : {}),
+        skipped: draft.skipped,
+      };
+    }
     const selectedValues = new Set(draft.selected);
     return {
       questionId: question.id,
@@ -158,6 +189,9 @@ function cancelledResult(reason: "user" | "aborted", totalQuestions: number) {
   };
 }
 
+const UI_UNAVAILABLE_MESSAGE =
+  "ask requires an interactive terminal TUI with custom UI support and is unavailable in RPC, JSON, or print mode";
+
 export function createAskToolDefinition(
   notifications: AskUserNotifications = NO_NOTIFICATIONS,
   dependencies: AskToolDependencies = {},
@@ -168,16 +202,21 @@ export function createAskToolDefinition(
     name: "ask",
     label: "Ask",
     description:
-      "Present one to ten interactive single-select or multi-select questions in a reviewable terminal wizard. "
-      + "Questions may accept an optional multiline comment. Submitted answers are returned as versioned JSON.",
+      "Present one to ten interactive questions in a reviewable terminal wizard. "
+      + "Questions support single-select, multi-select, and free-text (type: \"text\") answers, optional short headers, "
+      + "and optional multiline comments on selection questions. Submitted answers are returned as compact versioned JSON.",
     promptSnippet:
-      "Use ask for decisions with enumerable choices. It supports single-select, multi-select, optional multiline comments, back navigation, and review before submitting multiple questions.",
+      "Use ask when a decision genuinely needs the user's judgment and has enumerable choices or a short free-text answer. "
+      + "It supports single-select, multi-select, free-text (type: \"text\"), short headers, optional comments, back navigation, and review.",
     promptGuidelines: [
-      "Use ask instead of an open-ended chat question when the choices are enumerable.",
-      "Keep questions concise and prefer 2-6 options. Optional option descriptions should explain material trade-offs.",
+      "Ask only for decisions that need the user's judgment. If repository code, files, or tool output can confirm the answer, inspect them instead of calling ask.",
+      "Group related questions into one ask call instead of interrupting with several consecutive ask calls.",
+      "Use single or multi with 2-6 concise options for enumerable choices, and type \"text\" with placeholder for open-ended input. type \"text\" does not accept options, allowComment, or commentPlaceholder.",
+      "When an option is recommended, place it first and end its label with (Recommended).",
+      "Keep questions concise; optional option descriptions should explain material trade-offs. For yes/no decisions, use concrete consequence labels rather than generic Yes and No.",
+      "When asking multiple questions or long question text, provide a short header (at most 12 characters) so the step header and review page stay scannable.",
       "allowComment defaults to false and required defaults to true; set either explicitly when different behavior is intended.",
       "Question ids must be unique, and option values must be unique within each question.",
-      "For yes/no decisions, provide concrete labels that describe the consequences rather than generic Yes and No labels.",
     ],
     parameters: AskParamsSchema,
 
@@ -191,12 +230,8 @@ export function createAskToolDefinition(
         return errorResult("ASK_INVALID_INPUT", message, rawQuestions.length);
       }
 
-      if (!ctx.hasUI) {
-        return errorResult(
-          "ASK_UI_UNAVAILABLE",
-          "ask requires an interactive terminal and is unavailable in RPC or print mode",
-          questions.length,
-        );
+      if (!ctx.hasUI || ctx.mode !== "tui" || typeof ctx.ui?.custom !== "function") {
+        return errorResult("ASK_UI_UNAVAILABLE", UI_UNAVAILABLE_MESSAGE, questions.length);
       }
       if (signal?.aborted) return cancelledResult("aborted", questions.length);
 
@@ -232,6 +267,9 @@ export function createAskToolDefinition(
 
       try {
         const outcome = await prompt(ctx.ui, questions, signal, emitProgress);
+        if (!isPromptOutcome(outcome)) {
+          return errorResult("ASK_UI_UNAVAILABLE", UI_UNAVAILABLE_MESSAGE, questions.length);
+        }
         if (outcome.status === "cancelled") return cancelledResult(outcome.reason, questions.length);
 
         const answers = buildSubmittedAnswers(questions, outcome.drafts);
@@ -250,6 +288,9 @@ export function createAskToolDefinition(
           } satisfies AskDetails,
         };
       } catch (error) {
+        if (error instanceof AskUiUnavailableError) {
+          return errorResult("ASK_UI_UNAVAILABLE", UI_UNAVAILABLE_MESSAGE, questions.length);
+        }
         return errorResult("ASK_UI_FAILED", safeReason(error), questions.length);
       }
     },

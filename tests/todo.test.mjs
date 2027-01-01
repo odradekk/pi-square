@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  SessionManager,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.NODE_PATH = [join(packageRoot, "node_modules"), process.env.NODE_PATH].filter(Boolean).join(":");
@@ -9,11 +17,17 @@ Module._initPaths();
 const require = createRequire(import.meta.url);
 const { default: jiti } = await import(pathToFileURL(require.resolve("jiti")).href);
 const load = jiti(import.meta.url, { moduleCache: false });
-const { default: registerTodo, TodoParamsSchema } = load(join(packageRoot, "src", "todo", "index.ts"));
+const {
+  default: registerTodo,
+  TodoParamsSchema,
+  TODO_RECAP_TYPE,
+  TODO_RECAP_MAX_CHARS,
+} = load(join(packageRoot, "src", "todo", "index.ts"));
 
 function createRuntime(entries = [], overrides = {}) {
   const events = new Map();
   const tools = new Map();
+  const sentMessages = [];
   const pi = {
     on(name, handler) { events.set(name, handler); },
     registerTool(definition) { tools.set(definition.name, definition); },
@@ -21,12 +35,21 @@ function createRuntime(entries = [], overrides = {}) {
       if (overrides.appendError) throw overrides.appendError;
       entries.push({ type: "custom", customType, data });
     },
+    sendMessage(message, options) {
+      if (overrides.sendError) throw overrides.sendError;
+      sentMessages.push({ message, options });
+    },
   };
   registerTodo(pi);
   const ctx = {
-    sessionManager: { getBranch: () => entries },
+    sessionManager: {
+      getBranch() {
+        if (overrides.getBranchError) throw overrides.getBranchError;
+        return entries;
+      },
+    },
   };
-  return { entries, events, tool: tools.get("todo"), ctx };
+  return { entries, events, tool: tools.get("todo"), ctx, sentMessages };
 }
 
 async function execute(runtime, params) {
@@ -269,6 +292,280 @@ test("clear resets the task list and reports the pending snapshot", async () => 
   assert.equal(result.details.changed, true);
   assert.equal(result.details.counts.total, 0);
   assert.equal(payload(result).counts.total, 0);
+});
+
+test("todo returns compact JSON v1 without changing fields or details", async () => {
+  const runtime = createRuntime();
+  const result = await execute(runtime, { action: "set", todos: [{ text: "One" }] });
+  const body = payload(result);
+  assert.equal(result.content[0].text, JSON.stringify(body));
+  assert.equal(result.content[0].text, JSON.stringify(result.details));
+  assert.equal(result.content[0].text.includes("\n"), false);
+  assert.equal(body.version, 1);
+  assert.equal(body.action, "set");
+});
+
+test("session_compact injects one sanitized single-line recap for unfinished work", async () => {
+  const runtime = createRuntime();
+  await execute(runtime, {
+    action: "set",
+    title: "Release token=supersecret",
+    todos: [
+      { id: "one", text: "Done", status: "completed" },
+      { id: "two", text: "Active work", status: "in_progress" },
+      { id: "three", text: "Pending work", status: "pending" },
+    ],
+  });
+  const compact = runtime.events.get("session_compact");
+  assert.equal(typeof compact, "function", "todo must subscribe to session_compact");
+  assert.equal(runtime.events.has("before_agent_start"), false, "todo must not register before_agent_start");
+  assert.equal(runtime.sentMessages.length, 0);
+
+  await runtime.events.get("session_start")({}, runtime.ctx);
+  await runtime.events.get("session_tree")({}, runtime.ctx);
+  assert.equal(runtime.sentMessages.length, 0, "only compaction may inject a recap");
+
+  await compact({ type: "session_compact", reason: "manual", willRetry: false }, runtime.ctx);
+  assert.equal(runtime.sentMessages.length, 1);
+  const { message, options } = runtime.sentMessages[0];
+  assert.deepEqual(options, { triggerTurn: false }, "recap must never trigger or steer a turn");
+  assert.equal(message.customType, TODO_RECAP_TYPE);
+  assert.equal(message.display, false);
+  assert.equal(message.content.length, 1);
+  const recap = message.content[0].text;
+  assert.equal(recap.includes("\n"), false);
+  assert.equal(Array.from(recap).length <= TODO_RECAP_MAX_CHARS, true);
+  assert.match(recap, /Release token=\[REDACTED\]/);
+  assert.doesNotMatch(recap, /supersecret/);
+  assert.match(recap, /1\/3 completed, 1 in progress, 1 pending/);
+  assert.match(recap, /Current: two Active work/);
+  assert.match(recap, /Pending: three Pending work/);
+});
+
+test("session_compact skips empty, completed, damaged, and unreadable todo state", async () => {
+  const empty = createRuntime();
+  await empty.events.get("session_compact")({ type: "session_compact" }, empty.ctx);
+  assert.equal(empty.sentMessages.length, 0);
+
+  const completed = createRuntime();
+  await execute(completed, {
+    action: "set",
+    todos: [{ id: "done", text: "Done", status: "completed" }],
+  });
+  await completed.events.get("session_compact")({ type: "session_compact" }, completed.ctx);
+  assert.equal(completed.sentMessages.length, 0);
+
+  await execute(completed, { action: "clear" });
+  await completed.events.get("session_compact")({ type: "session_compact" }, completed.ctx);
+  assert.equal(completed.sentMessages.length, 0);
+
+  const damaged = createRuntime([{
+    type: "custom",
+    customType: "pi-square.todo.v2",
+    data: null,
+  }]);
+  await damaged.events.get("session_compact")({ type: "session_compact" }, damaged.ctx);
+  assert.equal(damaged.sentMessages.length, 0);
+
+  const failingBranch = createRuntime([], { getBranchError: new Error("branch unavailable") });
+  await failingBranch.events.get("session_compact")({ type: "session_compact" }, failingBranch.ctx);
+  assert.equal(failingBranch.sentMessages.length, 0);
+
+  const failingSend = createRuntime([], { sendError: new Error("send failed") });
+  await execute(failingSend, { action: "set", todos: [{ text: "Work" }] });
+  await failingSend.events.get("session_compact")({ type: "session_compact" }, failingSend.ctx);
+});
+
+test("recap stays bounded for a maximum-size unfinished list", async () => {
+  const runtime = createRuntime();
+  await execute(runtime, {
+    action: "set",
+    title: "T".repeat(120),
+    todos: Array.from({ length: 20 }, (_, index) => ({
+      id: `item-${index}`,
+      text: `Task ${index} ${"x".repeat(490)}`,
+    })),
+  });
+  await runtime.events.get("session_compact")({ type: "session_compact" }, runtime.ctx);
+  assert.equal(runtime.sentMessages.length, 1);
+  const recap = runtime.sentMessages[0].message.content[0].text;
+  assert.equal(recap.includes("\n"), false);
+  assert.ok(Array.from(recap).length <= TODO_RECAP_MAX_CHARS);
+  assert.match(recap, /Todo plan/);
+});
+
+async function createCompactSession(todoTitle, todoItems) {
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-square-todo-compact-"));
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  const cwd = join(agentDir, "workspace");
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(agentDir, "auth.json"), "{}\n", "utf8");
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
+    packages: [{ source: packageRoot }],
+    quietStartup: true,
+    compaction: { keepRecentTokens: 1, reserveTokens: 1_000 },
+  }, null, 2) + "\n");
+
+  try {
+    const settingsManager = SettingsManager.create(cwd, agentDir);
+    const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noSkills: true });
+    await resourceLoader.reload();
+    const sessionManager = SessionManager.inMemory(cwd);
+    sessionManager.appendCustomEntry("pi-square.todo.v2", {
+      version: 2,
+      title: todoTitle,
+      items: todoItems,
+    });
+    sessionManager.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "first request" }],
+      timestamp: Date.now(),
+    });
+    sessionManager.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "first answer" }],
+      api: "fake",
+      provider: "fake",
+      model: "fake",
+      usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "stop",
+      timestamp: Date.now(),
+    });
+    sessionManager.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "second request" }],
+      timestamp: Date.now(),
+    });
+
+    const model = {
+      id: "fake-model",
+      name: "Fake Model",
+      api: "openai-completions",
+      provider: "fake",
+      baseUrl: "http://localhost",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 100_000,
+      maxTokens: 4_096,
+    };
+    const created = await createAgentSession({
+      cwd,
+      agentDir,
+      resourceLoader,
+      settingsManager,
+      sessionManager,
+      model,
+    });
+    const { session } = created;
+    await session._extensionRunner.emit({ type: "session_start", reason: "startup" });
+
+    let streamCalls = 0;
+    session.agent.streamFunction = async () => {
+      streamCalls += 1;
+      return {
+        result: async () => ({
+          role: "assistant",
+          content: [{ type: "text", text: "## Goal\ncompacted summary" }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.now(),
+        }),
+      };
+    };
+
+    const sessionEvents = [];
+    session.subscribe((event) => sessionEvents.push(event.type));
+    return {
+      session,
+      sessionEvents,
+      streamCalls: () => streamCalls,
+      cleanup() {
+        session.dispose?.();
+        if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+        else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+        rmSync(agentDir, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(agentDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("real Pi manual compaction keeps the todo recap in context without triggering a turn", async () => {
+  const fixture = await createCompactSession("Compact Plan", [
+    { id: "done", text: "Finished task", status: "completed" },
+    { id: "active", text: "Current task", status: "in_progress" },
+    { id: "later", text: "Remaining task", status: "pending" },
+  ]);
+  try {
+    const { session, sessionEvents, streamCalls } = fixture;
+    const compacted = await session.compact();
+    assert.match(compacted.summary, /compacted summary/);
+    assert.equal(streamCalls(), 1, "manual compaction must summarize once and never start an extra turn");
+    assert.equal(session.isIdle, true);
+    assert.equal(sessionEvents.includes("agent_start"), false);
+
+    const contextMessages = session.sessionManager.buildSessionContext().messages;
+    const recap = contextMessages.find((message) => (
+      message.role === "custom" && message.customType === TODO_RECAP_TYPE
+    ));
+    assert.ok(recap, "compacted session context must include the todo recap");
+    assert.equal(recap.display, false);
+    assert.match(recap.content[0].text, /Compact Plan/);
+    assert.match(recap.content[0].text, /Current: active Current task/);
+    assert.ok(
+      session.agent.state.messages.some((message) => (
+        message.role === "custom" && message.customType === TODO_RECAP_TYPE
+      )),
+      "agent state must include the recap for the next LLM call",
+    );
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("real Pi auto compaction appends the recap without steering or continuing a turn", async () => {
+  const fixture = await createCompactSession("Auto Plan", [
+    { id: "active", text: "Auto task", status: "in_progress" },
+  ]);
+  try {
+    const { session, streamCalls } = fixture;
+    session._isAgentRunActive = true;
+    let continued;
+    try {
+      continued = await session._runAutoCompaction("threshold", false);
+    } finally {
+      session._isAgentRunActive = false;
+    }
+    assert.equal(streamCalls(), 1, "auto compaction must summarize once and never queue an extra turn");
+    assert.equal(continued, false, "the recap must not make the active run report queued continuation");
+    assert.equal(session.agent.hasQueuedMessages(), false);
+
+    const contextMessages = session.sessionManager.buildSessionContext().messages;
+    const recap = contextMessages.find((message) => (
+      message.role === "custom" && message.customType === TODO_RECAP_TYPE
+    ));
+    assert.ok(recap, "auto-compacted context must include the todo recap");
+    assert.equal(recap.display, false);
+    assert.match(recap.content[0].text, /Auto Plan/);
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 let failures = 0;
