@@ -12,11 +12,10 @@ import type {
   AskProgress,
   AskSubmittedPayload,
   NormalizedQuestion,
-  PromptOutcome,
   Question,
   SubmittedAnswer,
 } from "./types";
-import { ASK_LIMITS, AskValidationError, normalizeQuestions } from "./validation";
+import { ASK_LIMITS, AskValidationError, isPromptOutcome, normalizeQuestions } from "./validation";
 
 const OptionSchema = Type.Object({
   value: Type.String({
@@ -30,7 +29,7 @@ const OptionSchema = Type.Object({
     maxLength: ASK_LIMITS.optionLabel,
   }),
   description: Type.Optional(Type.String({
-    description: "Optional decision context shown as secondary text",
+    description: "Optional decision context shown as secondary text; blank is treated as unset",
     minLength: 1,
     maxLength: ASK_LIMITS.optionDescription,
   })),
@@ -61,7 +60,7 @@ const QuestionSchema = Type.Object({
     maxItems: ASK_LIMITS.options,
   })),
   placeholder: Type.Optional(Type.String({
-    description: "Placeholder text for the free-text editor when type is text; ignored for single and multi",
+    description: "Placeholder text for the free-text editor when type is text; ignored for single and multi, and blank is treated as unset",
     minLength: 1,
     maxLength: ASK_LIMITS.placeholder,
   })),
@@ -70,7 +69,7 @@ const QuestionSchema = Type.Object({
     default: false,
   })),
   commentPlaceholder: Type.Optional(Type.String({
-    description: "Placeholder text for the optional comment editor; used only when allowComment is true",
+    description: "Placeholder text for the optional comment editor; used only when allowComment is true, and blank is treated as unset",
     minLength: 1,
     maxLength: ASK_LIMITS.commentPlaceholder,
   })),
@@ -107,25 +106,6 @@ function safeReason(error: unknown): string {
   return stripVTControlCharacters(raw)
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
     .slice(0, 1_000) || "Unknown ask UI failure";
-}
-
-function isAnswerDraft(value: unknown): value is AnswerDraft {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const draft = value as Record<string, unknown>;
-  if (!Array.isArray(draft.selected) || !draft.selected.every((item) => typeof item === "string")) return false;
-  if (draft.comment !== undefined && typeof draft.comment !== "string") return false;
-  if (draft.text !== undefined && typeof draft.text !== "string") return false;
-  if (typeof draft.skipped !== "boolean" || typeof draft.completed !== "boolean") return false;
-  return true;
-}
-
-function isPromptOutcome(value: unknown, expectedDrafts?: number): value is PromptOutcome {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const outcome = value as { status?: unknown; reason?: unknown; drafts?: unknown };
-  if (outcome.status === "cancelled") return outcome.reason === "user" || outcome.reason === "aborted";
-  if (outcome.status !== "submitted" || !Array.isArray(outcome.drafts)) return false;
-  if (expectedDrafts !== undefined && outcome.drafts.length !== expectedDrafts) return false;
-  return outcome.drafts.every(isAnswerDraft);
 }
 
 function buildSubmittedAnswers(questions: NormalizedQuestion[], drafts: AnswerDraft[]): SubmittedAnswer[] {
@@ -224,7 +204,7 @@ export function createAskToolDefinition(
     promptGuidelines: [
       "Ask only for decisions that need the user's judgment. If repository code, files, or tool output can confirm the answer, inspect them instead of calling ask.",
       "Group related questions into one ask call instead of interrupting with several consecutive ask calls.",
-      "Use single or multi with 2-6 concise options for enumerable choices, and type \"text\" with placeholder for open-ended input. Unused branch-specific fields and blank optional strings (header, placeholder, commentPlaceholder) are silently ignored to stay compatible with OpenAI Responses API property filling.",
+      "Use single or multi with 2-6 concise options for enumerable choices, and type \"text\" with placeholder for open-ended input. Unused branch-specific fields and blank optional strings (header, placeholder, commentPlaceholder, options[].description) are silently ignored to stay compatible with OpenAI Responses API property filling.",
       "When an option is recommended, place it first and end its label with (Recommended).",
       "Keep questions concise; optional option descriptions should explain material trade-offs. For yes/no decisions, use concrete consequence labels rather than generic Yes and No.",
       "When asking multiple questions or long question text, provide a short header (at most 12 characters) so the step header and review page stay scannable.",

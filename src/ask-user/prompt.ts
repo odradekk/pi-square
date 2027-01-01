@@ -21,7 +21,7 @@ import type {
   NormalizedQuestion,
   PromptOutcome,
 } from "./types";
-import { ASK_LIMITS, countCharacters, validateAnswerText, validateComment } from "./validation";
+import { ASK_LIMITS, countCharacters, isPromptOutcome, validateAnswerText, validateComment } from "./validation";
 
 type WizardMode = "question" | "comment" | "text" | "review" | "cancel";
 type QuestionAction =
@@ -79,12 +79,6 @@ function emptyDraft(): AnswerDraft {
   return { selected: [], skipped: false, completed: false };
 }
 
-function isPromptOutcome(value: unknown): value is PromptOutcome {
-  if (!value || typeof value !== "object") return false;
-  const outcome = value as { status?: unknown; reason?: unknown; drafts?: unknown };
-  if (outcome.status === "cancelled") return outcome.reason === "user" || outcome.reason === "aborted";
-  return outcome.status === "submitted" && Array.isArray(outcome.drafts);
-}
 
 function hasAnswer(draft: AnswerDraft): boolean {
   return draft.selected.length > 0 || Boolean(draft.comment?.trim()) || Boolean(draft.text?.trim());
@@ -349,14 +343,16 @@ class AskWizard implements Component, Focusable {
     editor.setText(initial);
     editor.focused = this._focused;
     editor.onChange = (value) => {
-      const message = validateAnswerText(value);
-      if (message && !this.allowInvalidTextEdit) {
+      const expanded = editor.getExpandedText();
+      const rawMessage = validateAnswerText(value);
+      const message = rawMessage ?? validateAnswerText(expanded);
+      if (rawMessage && !this.allowInvalidTextEdit) {
         editor.setText(this.lastValidText);
-        this.validationMessage = message;
+        this.validationMessage = rawMessage;
       } else {
         this.allowInvalidTextEdit = Boolean(message);
-        this.lastValidText = value;
-        draft.text = value.trim().length > 0 ? value : undefined;
+        this.lastValidText = expanded;
+        draft.text = expanded.trim().length > 0 ? expanded : undefined;
         draft.skipped = false;
         draft.completed = false;
         this.validationMessage = message;
@@ -375,7 +371,7 @@ class AskWizard implements Component, Focusable {
   private submitText(submitted?: string): void {
     const question = this.selectedQuestion();
     const draft = this.selectedDraft();
-    const raw = submitted ?? this.editor?.getExpandedText() ?? this.editor?.getText() ?? draft.text ?? "";
+    const raw = submitted ?? this.editor?.getExpandedText() ?? draft.text ?? "";
     const message = validateAnswerText(raw);
     if (message) {
       this.lastValidText = raw;
@@ -612,13 +608,15 @@ class AskWizard implements Component, Focusable {
     editor.setText(this.lastValidComment);
     editor.focused = this._focused;
     editor.onChange = (value) => {
-      const message = validateComment(value);
-      if (message && !this.allowInvalidCommentEdit) {
+      const expanded = editor.getExpandedText();
+      const rawMessage = validateComment(value);
+      const message = rawMessage ?? validateComment(expanded);
+      if (rawMessage && !this.allowInvalidCommentEdit) {
         editor.setText(this.lastValidComment);
-        this.validationMessage = message;
+        this.validationMessage = rawMessage;
       } else {
         this.allowInvalidCommentEdit = Boolean(message);
-        this.lastValidComment = value;
+        this.lastValidComment = expanded;
         this.validationMessage = message;
       }
       this.tui.requestRender();
@@ -1079,7 +1077,7 @@ class AskWizard implements Component, Focusable {
     const question = this.selectedQuestion();
     const output = [...this.renderQuestionText(width), "", this.sectionHeader("Additional context", width)];
     const placeholder = sanitizeDisplay(question.commentPlaceholder ?? DEFAULT_COMMENT_PLACEHOLDER);
-    if ((this.editor?.getText() ?? "").length === 0) {
+    if ((this.editor?.getExpandedText() ?? "").length === 0) {
       for (const line of wrappedLines(placeholder, Math.max(1, width - 2))) {
         output.push(fitLine(this.theme.fg("dim", `  ${line}`), width));
       }
@@ -1094,7 +1092,7 @@ class AskWizard implements Component, Focusable {
     const question = this.selectedQuestion();
     const output = [...this.renderQuestionText(width), "", this.sectionHeader("Answer", width)];
     const placeholder = sanitizeDisplay(question.placeholder ?? DEFAULT_TEXT_PLACEHOLDER);
-    if ((this.editor?.getText() ?? "").length === 0) {
+    if ((this.editor?.getExpandedText() ?? "").length === 0) {
       for (const line of wrappedLines(placeholder, Math.max(1, width - 2))) {
         output.push(fitLine(this.theme.fg("dim", `  ${line}`), width));
       }
@@ -1112,14 +1110,13 @@ class AskWizard implements Component, Focusable {
           keyHint("tui.select.up", "move")
             + this.theme.fg("dim", " · ")
             + keyHint("tui.select.confirm", "activate")
-            + this.theme.fg("dim", " · tab editor · ")
-            + keyHint("tui.select.cancel", "back to editor"),
+            + this.theme.fg("dim", " · tab/esc editor"),
           width,
         );
       }
       return fitLine(
         keyHint("tui.select.confirm", "submit")
-          + this.theme.fg("dim", " · shift+enter newline · tab actions · ")
+          + this.theme.fg("dim", " · tab actions · ")
           + keyHint("tui.select.cancel", "cancel"),
         width,
       );
@@ -1127,7 +1124,7 @@ class AskWizard implements Component, Focusable {
     if (this.mode === "comment") {
       return fitLine(
         keyHint("tui.select.confirm", "save")
-          + this.theme.fg("dim", " · shift+enter newline · ")
+          + this.theme.fg("dim", " · tab save · ")
           + keyHint("tui.select.cancel", "back"),
         width,
       );
@@ -1270,7 +1267,7 @@ export async function promptQuestions(
       if (aborted || signal?.aborted) done({ status: "cancelled", reason: "aborted" });
       return new AskWizard(questions, tui, theme, keybindings, done, onProgress);
     });
-    if (!isPromptOutcome(outcome)) {
+    if (!isPromptOutcome(outcome, questions.length)) {
       throw new AskUiUnavailableError("Custom UI did not return a prompt outcome");
     }
     return outcome;

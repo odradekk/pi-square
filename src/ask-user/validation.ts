@@ -1,4 +1,4 @@
-import type { NormalizedQuestion, Question, QuestionOption } from "./types";
+import type { AnswerDraft, NormalizedQuestion, PromptOutcome, Question, QuestionOption } from "./types";
 
 export const ASK_LIMITS = Object.freeze({
   questions: 10,
@@ -68,14 +68,20 @@ function normalizeOptions(question: Question & { options: unknown }, prefix: str
     const option = rawOption as QuestionOption;
     validateString(option.value, `${optionPrefix}.value`, ASK_LIMITS.identifier, MACHINE_CONTROLS);
     validateString(option.label, `${optionPrefix}.label`, ASK_LIMITS.optionLabel);
-    if (option.description !== undefined) {
-      validateString(option.description, `${optionPrefix}.description`, ASK_LIMITS.optionDescription);
-    }
+    const description = normalizeOptionalString(
+      option.description,
+      `${optionPrefix}.description`,
+      ASK_LIMITS.optionDescription,
+    );
     if (optionValues.has(option.value)) {
       throw new AskValidationError(`option value ${JSON.stringify(option.value)} is duplicated in question ${JSON.stringify(question.id)}`);
     }
     optionValues.add(option.value);
-    return { ...option };
+    return {
+      value: option.value,
+      label: option.label,
+      ...(description !== undefined ? { description } : {}),
+    };
   });
 }
 
@@ -158,6 +164,25 @@ export function normalizeQuestions(input: Question[]): NormalizedQuestion[] {
       ...(commentPlaceholder !== undefined ? { commentPlaceholder } : {}),
     };
   });
+}
+
+function isAnswerDraft(value: unknown): value is AnswerDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const draft = value as Record<string, unknown>;
+  if (!Array.isArray(draft.selected) || !draft.selected.every((item) => typeof item === "string")) return false;
+  if (draft.comment !== undefined && typeof draft.comment !== "string") return false;
+  if (draft.text !== undefined && typeof draft.text !== "string") return false;
+  if (typeof draft.skipped !== "boolean" || typeof draft.completed !== "boolean") return false;
+  return true;
+}
+
+export function isPromptOutcome(value: unknown, expectedDrafts?: number): value is PromptOutcome {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const outcome = value as { status?: unknown; reason?: unknown; drafts?: unknown };
+  if (outcome.status === "cancelled") return outcome.reason === "user" || outcome.reason === "aborted";
+  if (outcome.status !== "submitted" || !Array.isArray(outcome.drafts)) return false;
+  if (expectedDrafts !== undefined && outcome.drafts.length !== expectedDrafts) return false;
+  return outcome.drafts.every(isAnswerDraft);
 }
 
 export function validateComment(value: string): string | undefined {

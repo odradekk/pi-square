@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import Module, { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 import { visibleWidth } from "./ui-stub.mjs";
 
@@ -532,7 +533,7 @@ function questions(input) {
   assert.match(recorder.text(60), /Optional context/);
   recorder.input("\t");
   assert.match(recorder.text(60), /move.*activate/);
-  assert.match(recorder.text(60), /back to editor/);
+  assert.match(recorder.text(60), /tab\/esc editor/);
   assert.doesNotMatch(recorder.text(60), /cancel/);
   recorder.input("\r");
   assert.match(recorder.text(60), /Pick mode/);
@@ -708,6 +709,49 @@ function paste(text) {
   });
 }
 
+// Real Pi Editor large paste survives the Tab action bar and Back question switch.
+{
+  const recorder = createRealRecorder();
+  const pasted = "r".repeat(1_500);
+  const pending = realPromptQuestions(recorder.ui, realNormalizeQuestions([
+    {
+      id: "real-back-first",
+      text: "Pick first",
+      type: "single",
+      options: [{ value: "fast", label: "Fast" }],
+    },
+    {
+      id: "real-back-text",
+      text: "Paste before switching questions",
+      type: "text",
+    },
+  ]));
+  recorder.input("\r");
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  const textFooter = stripVTControlCharacters(recorder.text(80));
+  assert.match(textFooter, /enter submit/);
+  assert.match(textFooter, /tab actions/);
+  assert.match(textFooter, /escape\/ctrl\+c cancel/);
+  recorder.input(paste(pasted));
+  assert.match(recorder.text(80), /\[paste #1 1500 chars\]/);
+  recorder.input("\t");
+  assert.match(recorder.text(80), /tab\/esc editor/);
+  recorder.input("\r");
+  assert.match(recorder.text(80), /Pick first/);
+  recorder.input("\x1b[B");
+  recorder.input("\r");
+  const reopened = recorder.text(80);
+  assert.doesNotMatch(reopened, /\[paste #1/);
+  assert.match(reopened, /1500 \/ 4000/);
+  assert.match(reopened, /r{20}/);
+  recorder.input("\r");
+  recorder.input("\r");
+  const outcome = await pending;
+  assert.equal(outcome.status, "submitted");
+  assert.equal(outcome.drafts[1].text, pasted);
+}
+
 // Real Pi Editor large comment paste also submits expanded text through Tab and Enter.
 {
   const recorder = createRealRecorder();
@@ -721,6 +765,10 @@ function paste(text) {
   }]));
   recorder.input("\x1b[B");
   recorder.input("\r");
+  const commentFooter = stripVTControlCharacters(recorder.text(80));
+  assert.match(commentFooter, /enter save/);
+  assert.match(commentFooter, /tab save/);
+  assert.match(commentFooter, /escape\/ctrl\+c back/);
   recorder.input(paste(pasted));
   recorder.input("\t");
   recorder.input("\x1b[B");

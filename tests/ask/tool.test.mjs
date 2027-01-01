@@ -280,6 +280,8 @@ test("ask validates header, text placeholder, and comment bounds before opening 
     [{ id: "c", text: "Q", type: "single", allowComment: true, commentPlaceholder: "bad\tvalue", options: [{ value: "a", label: "A" }] }, /commentPlaceholder contains unsupported control/],
     [{ id: "p", text: "Q", type: "text", placeholder: "x".repeat(201) }, /placeholder must be at most 200/],
     [{ id: "p", text: "Q", type: "text", placeholder: "bad\tvalue" }, /placeholder contains unsupported control/],
+    [{ id: "o", text: "Q", type: "single", options: [{ value: "a", label: "A", description: "x".repeat(1001) }] }, /description must be at most 1000/],
+    [{ id: "o", text: "Q", type: "single", options: [{ value: "a", label: "A", description: "bad\u000bvalue" }] }, /description contains unsupported control/],
     [{ id: "t", text: "Q", type: "choice", options: [{ value: "a", label: "A" }] }, /type must be single, multi, or text/],
   ];
 
@@ -316,7 +318,7 @@ test("ask accepts fully populated provider questions and blank optional strings"
       text: "Pick one",
       type: "single",
       header: "Mode",
-      options: [{ value: "a", label: "A" }],
+      options: [{ value: "a", label: "A", description: "" }],
       placeholder: "ignored placeholder",
       allowComment: false,
       commentPlaceholder: "x".repeat(300),
@@ -364,6 +366,7 @@ test("ask accepts fully populated provider questions and blank optional strings"
   assert.equal(receivedQuestions[0].commentPlaceholder, undefined);
   assert.equal(receivedQuestions[0].allowComment, false);
   assert.deepEqual(receivedQuestions[0].options.map((option) => option.value), ["a"]);
+  assert.equal(receivedQuestions[0].options[0].description, undefined);
 
   assert.equal(receivedQuestions[1].header, undefined);
   assert.equal(receivedQuestions[1].placeholder, undefined);

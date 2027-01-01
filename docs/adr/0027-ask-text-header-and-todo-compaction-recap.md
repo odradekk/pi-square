@@ -27,8 +27,9 @@ boundary from [ADR-0023](0023-retire-tui-beautification.md).
   rejected: `text` ignores `options`, `allowComment`, and `commentPlaceholder`;
   `single` and `multi` ignore `placeholder`, and apply `commentPlaceholder`
   only when `allowComment` is `true`. Blank optional strings (`header`,
-  `placeholder`, `commentPlaceholder`) are treated as unset. Non-empty
-  optional values still enforce their length and control-character bounds.
+  `placeholder`, `commentPlaceholder`, and `options[].description`) are treated
+  as unset. Non-empty optional values still enforce their length and
+  control-character bounds.
 - An optional `header` (hard limit 24 characters, prompt guidance recommends
   12) provides a compact label for the step header and multi-question review
   page. An optional `placeholder` (200 characters) applies only to `text`.
@@ -53,12 +54,13 @@ boundary from [ADR-0023](0023-retire-tui-beautification.md).
   with trimmed non-empty validation for required questions; optional questions
   expose Skip through the Tab-focused action bar, non-first questions expose
   Back, and Escape requests cancellation with confirmation when a draft exists.
-  Both text and comment submissions read the editor's expanded text, so a Pi
-  editor paste marker never becomes an answer; the comment editor also saves
-  with Tab. When length or control validation rejects a submission, the
-  expanded content is restored into the editor for correction. Multiline input,
-  placeholders, Back, review return, abort, and draft privacy in progress
-  updates follow the existing wizard rules.
+  All editor reads during input, draft updates, Tab action focus, Back
+  question switches, dirty checks, and text/comment submissions use the
+  editor's expanded text, so a Pi editor paste marker never becomes an answer;
+  the comment editor also saves with Tab. When length or control validation
+  rejects a submission, the expanded content is restored into the editor for
+  correction. Multiline input, placeholders, Back, review return, abort, and
+  draft privacy in progress updates follow the existing wizard rules.
 - The tool validates the returned prompt outcome strictly: submitted drafts
   must match the question count and carry string-array `selected`, optional
   string `comment` and `text`, boolean `skipped`, and boolean `completed`
